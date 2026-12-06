@@ -1,0 +1,388 @@
+import { motion } from "motion/react";
+import { Archive, CalendarDays, ExternalLink, FileCode2, FolderKanban, Gauge, Hash, Tag, Trash2, X, AlertTriangle } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { api, errorText } from "../lib/api";
+import {
+  priorityColor,
+  priorityLabel,
+  relDay,
+  statusColor,
+  statusLabel,
+  str,
+  list,
+  TASK_PRIORITIES,
+  TASK_STATUSES,
+  title,
+  today,
+  isOverdue,
+} from "../lib/meta";
+import { useRecord, useRecords, useStore } from "../lib/store";
+import { anonCls, useAnon } from "../lib/anon";
+import { isLetter } from "../lib/keys";
+import clsx from "clsx";
+import { Markdown } from "./Markdown";
+import { Button, Chip, Drawer, IconButton, InlineInput, Label, Modal, Segmented, Select, SpaceHint, useSpaceToConfirm } from "./ui";
+import { DatePicker } from "./DatePicker";
+
+/** Side panel for one task. Field edits save immediately; the body saves on demand. */
+export function TaskPanel() {
+  const editing = useStore((s) => s.editing);
+  const edit = useStore((s) => s.edit);
+  const rec = useRecord(editing);
+  return (
+    <Drawer open={!!editing && !!rec && rec.type === "task"} onClose={() => edit(null)}>
+      {rec && <TaskPanelBody key={rec.id} id={rec.id} />}
+    </Drawer>
+  );
+}
+
+function TaskPanelBody({ id }: { id: string }) {
+  const rec = useRecord(id)!;
+  const anon = useAnon();
+  const hide = anon.hidden(rec.project);
+  const patch = useStore((s) => s.patch);
+  const edit = useStore((s) => s.edit);
+  const toast = useStore((s) => s.toast);
+  const reload = useStore((s) => s.reload);
+  const root = useStore((s) => s.snap?.root ?? "");
+  const projects = useRecords("project");
+  const [mode, setMode] = useState<"read" | "edit">("read");
+  const [draft, setDraft] = useState(rec.body);
+  const baseHash = useRef(rec.hash);
+  const dirty = mode === "edit" && draft !== rec.body;
+
+  useEffect(() => {
+    if (mode === "read") {
+      setDraft(rec.body);
+      baseHash.current = rec.hash;
+    }
+  }, [rec.body, rec.hash, mode]);
+
+  const externalChange = mode === "edit" && rec.hash !== baseHash.current && rec.body !== draft;
+
+  const saveBody = async () => {
+    try {
+      await api.update(id, {}, { body: draft, baseHash: baseHash.current });
+      await reload();
+      setMode("read");
+      toast("Description saved", "ok");
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  };
+
+  const projectOptions = useMemo(
+    () => [{ value: "", label: "No project (global)" }, ...projects.map((p) => ({ value: p.id, label: anon.name(p) }))],
+    [projects, anon],
+  );
+  const status = str(rec, "status") || "todo";
+  const prio = str(rec, "priority") || "medium";
+  const due = str(rec, "due");
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const removeTask = async () => {
+    setConfirmDelete(false);
+    try {
+      await api.remove(id);
+      edit(null);
+      await reload();
+      toast("Task deleted — moved to Archive/Deleted", "ok");
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  };
+  useSpaceToConfirm(confirmDelete, removeTask);
+
+  return (
+    <>
+      <div className="flex items-center gap-2 border-b border-line px-5 h-12 shrink-0">
+        <span className={clsx("font-mono text-xs text-faint selectable", anonCls(hide))}>{rec.id}</span>
+        <div className="ml-auto flex items-center gap-1">
+          <IconButton label="Open file in editor" onClick={() => api.openInEditor(`${root}/${rec.path}`).catch((e) => toast(errorText(e), "error"))}>
+            <ExternalLink size={15} />
+          </IconButton>
+          <IconButton label="Archive" onClick={() => patch(id, { status: "archived" }).then(() => toast("Task archived", "ok"))}>
+            <Archive size={15} />
+          </IconButton>
+          <IconButton label="Delete" onClick={() => setConfirmDelete(true)}>
+            <Trash2 size={15} />
+          </IconButton>
+          <IconButton label="Close" onClick={() => edit(null)}>
+            <X size={16} />
+          </IconButton>
+        </div>
+      </div>
+      <div className={clsx("flex-1 overflow-y-auto px-6 pb-8", anonCls(hide))}>
+        <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.05 }}>
+          <TitleEditor value={title(rec)} onCommit={(v) => v.trim() && patch(id, { title: v.trim() })} />
+
+          <div className="mt-3 grid grid-cols-[120px_1fr] items-center gap-x-3 gap-y-2.5 text-sm">
+            <span className="flex items-center gap-2 text-muted">
+              <Gauge size={14} /> Status
+            </span>
+            <Select
+              value={status}
+              onChange={(v) => patch(id, { status: v })}
+              options={TASK_STATUSES.map((s) => ({ value: s, label: statusLabel[s], color: statusColor[s] }))}
+              className="!w-56"
+            />
+            <span className="flex items-center gap-2 text-muted">
+              <Hash size={14} /> Priority
+            </span>
+            <Segmented
+              size="sm"
+              value={prio}
+              onChange={(v) => patch(id, { priority: v })}
+              options={TASK_PRIORITIES.map((p) => ({
+                value: p,
+                label: priorityLabel[p],
+                icon: <span className="size-1.5 rounded-full" style={{ background: priorityColor[p] }} />,
+              }))}
+            />
+            <span className="flex items-center gap-2 text-muted">
+              <FolderKanban size={14} /> Project
+            </span>
+            <Select
+              value={rec.project ?? ""}
+              options={projectOptions}
+              className="!w-56"
+              onChange={async (v) => {
+                try {
+                  await api.moveTask(id, v || null);
+                  await reload();
+                  toast(v ? "Task moved" : "Task moved to global tasks", "ok");
+                } catch (e) {
+                  toast(errorText(e), "error");
+                }
+              }}
+            />
+            <span className="flex items-center gap-2 text-muted">
+              <CalendarDays size={14} /> Due
+            </span>
+            <div className="flex items-center gap-2">
+              <DatePicker className="!w-44" clearable value={due.slice(0, 10)} onChange={(v) => patch(id, { due: v || null })} />
+              {due && <span className={isOverdue(rec) ? "text-p1 text-xs" : "text-xs text-muted"}>{relDay(due)}</span>}
+              {!due && (
+                <Button size="sm" variant="ghost" onClick={() => patch(id, { due: today() })}>
+                  Today
+                </Button>
+              )}
+            </div>
+            <span className="flex items-center gap-2 text-muted">
+              <Tag size={14} /> Tags
+            </span>
+            <InlineInput
+              value={list(rec, "tags").join(", ")}
+              placeholder="bug, ui"
+              onCommit={(v) => {
+                const tags = v.split(",").map((t) => t.trim()).filter(Boolean);
+                patch(id, { tags: tags.length ? tags : null });
+              }}
+            />
+            <span className="flex items-center gap-2 text-muted">
+              <FileCode2 size={14} /> Estimate
+            </span>
+            <InlineInput value={str(rec, "estimate")} placeholder="2h, 3d" className="!w-44" onCommit={(v) => patch(id, { estimate: v || null })} />
+          </div>
+
+          {rec.issues.length > 0 && (
+            <div className="mt-4 rounded-lg border border-[color-mix(in_oklab,var(--orange)_40%,transparent)] bg-[color-mix(in_oklab,var(--orange)_8%,transparent)] px-3 py-2 text-xs text-orange">
+              {rec.issues.map((i) => (
+                <div key={i}>{i}</div>
+              ))}
+            </div>
+          )}
+
+          <div className="mt-6 flex items-center justify-between">
+            <span className="text-xs font-medium text-muted">Description</span>
+            <Segmented
+              size="sm"
+              value={mode}
+              onChange={(m) => {
+                if (m === "edit") baseHash.current = rec.hash;
+                setMode(m);
+              }}
+              options={[
+                { value: "read", label: "Preview" },
+                { value: "edit", label: "Markdown" },
+              ]}
+            />
+          </div>
+          <div className="mt-2">
+            {mode === "read" ? (
+              rec.body.trim() ? (
+                <div onDoubleClick={() => setMode("edit")} className="rounded-xl border border-line-soft bg-bg/40 px-4 py-3">
+                  <Markdown text={rec.body} />
+                </div>
+              ) : (
+                <button onClick={() => setMode("edit")} className="w-full rounded-xl border border-dashed border-line px-4 py-6 text-sm text-faint hover:text-muted">
+                  Add a description, acceptance criteria or notes
+                </button>
+              )
+            ) : (
+              <>
+                {externalChange && (
+                  <div className="mb-2 flex items-center gap-2 rounded-lg bg-[color-mix(in_oklab,var(--orange)_10%,transparent)] px-3 py-2 text-xs text-orange">
+                    <AlertTriangle size={14} /> This file changed on disk while you were editing. Saving will be refused; copy your text, then reload.
+                  </div>
+                )}
+                <textarea
+                  autoFocus
+                  className="field min-h-[320px] font-mono !text-[12.5px]"
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.ctrlKey && isLetter(e, "s")) {
+                      e.preventDefault();
+                      saveBody();
+                    }
+                  }}
+                />
+                <div className="mt-2 flex items-center justify-end gap-2">
+                  <span className="mr-auto text-xs text-faint">Ctrl S to save</span>
+                  <Button size="sm" variant="ghost" onClick={() => (setDraft(rec.body), setMode("read"))}>
+                    Discard
+                  </Button>
+                  <Button size="sm" variant="primary" disabled={!dirty} onClick={saveBody}>
+                    Save description
+                  </Button>
+                </div>
+              </>
+            )}
+          </div>
+
+          <div className="mt-6 space-y-1 text-xs text-faint">
+            <div className="font-mono selectable">{rec.path}</div>
+            <div>
+              Created {str(rec, "created") || "—"}
+              {str(rec, "updated") && ` · updated ${str(rec, "updated")}`}
+            </div>
+          </div>
+        </motion.div>
+      </div>
+      <Modal open={confirmDelete} onClose={() => setConfirmDelete(false)} title="Delete this task?" width={420}>
+        <p className="px-5 pt-2 text-sm text-muted">
+          The file moves to <span className="font-mono text-text">Archive/Deleted/</span>, so you can restore it from there.
+        </p>
+        <div className="flex items-center justify-end gap-2 p-5">
+          <SpaceHint action="delete" />
+          <Button variant="ghost" onClick={() => setConfirmDelete(false)}>
+            Keep task
+          </Button>
+          <Button variant="danger" onClick={removeTask}>
+            Delete task
+          </Button>
+        </div>
+      </Modal>
+    </>
+  );
+}
+
+function TitleEditor({ value, onCommit }: { value: string; onCommit: (v: string) => void }) {
+  const [v, setV] = useState(value);
+  useEffect(() => setV(value), [value]);
+  return (
+    <textarea
+      rows={1}
+      value={v}
+      onChange={(e) => setV(e.target.value)}
+      onBlur={() => v !== value && onCommit(v)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          (e.target as HTMLTextAreaElement).blur();
+        }
+      }}
+      className="display mt-5 w-full resize-none bg-transparent text-lg font-semibold leading-snug outline-none [field-sizing:content]"
+    />
+  );
+}
+
+/** Quick task creation (Ctrl+N). */
+export function QuickTask() {
+  const qt = useStore((s) => s.quickTask);
+  const close = useStore((s) => s.closeQuickTask);
+  const createRecord = useStore((s) => s.createRecord);
+  const toast = useStore((s) => s.toast);
+  const route = useStore((s) => s.route);
+  const projects = useRecords("project");
+  const anon = useAnon();
+  const [t, setT] = useState("");
+  const [project, setProject] = useState("");
+  const [priority, setPriority] = useState("medium");
+  const [due, setDue] = useState("");
+  const [another, setAnother] = useState(false);
+
+  useEffect(() => {
+    if (qt.open) {
+      setT("");
+      setDue("");
+      setPriority("medium");
+      setProject(qt.project ?? (route.view === "project" ? route.id ?? "" : ""));
+    }
+  }, [qt.open]); // eslint-disable-line
+
+  const submit = async () => {
+    if (!t.trim()) return;
+    const rec = await createRecord("task", {
+      title: t.trim(),
+      project: project || null,
+      priority,
+      status: qt.status ?? "todo",
+      due: due || null,
+    });
+    if (rec) {
+      toast(`Created ${rec.id}`, "ok");
+      if (another) setT("");
+      else close();
+    }
+  };
+
+  return (
+    <Modal open={qt.open} onClose={close} width={560}>
+      <form
+        className="p-5"
+        onSubmit={(e) => {
+          e.preventDefault();
+          submit();
+        }}
+      >
+        <input
+          autoFocus
+          value={t}
+          onChange={(e) => setT(e.target.value)}
+          placeholder="What needs to be done?"
+          className="display w-full bg-transparent text-lg font-semibold outline-none placeholder:text-faint"
+        />
+        <div className="mt-4 grid grid-cols-3 gap-3">
+          <div>
+            <Label>Project</Label>
+            <Select value={project} onChange={setProject} options={[{ value: "", label: "Global" }, ...projects.map((p) => ({ value: p.id, label: anon.name(p) }))]} />
+          </div>
+          <div>
+            <Label>Priority</Label>
+            <Select value={priority} onChange={setPriority} options={TASK_PRIORITIES.map((p) => ({ value: p, label: priorityLabel[p], color: priorityColor[p] }))} />
+          </div>
+          <div>
+            <Label>Due</Label>
+            <DatePicker clearable value={due} onChange={setDue} />
+          </div>
+        </div>
+        <div className="mt-5 flex items-center gap-3">
+          <label className="flex items-center gap-2 text-xs text-muted">
+            <input type="checkbox" checked={another} onChange={(e) => setAnother(e.target.checked)} className="accent-[var(--accent)]" />
+            Create another
+          </label>
+          <div className="ml-auto flex gap-2">
+            <Button type="button" variant="ghost" onClick={close}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" disabled={!t.trim()}>
+              Create task
+            </Button>
+          </div>
+        </div>
+        {qt.status && <Chip className="mt-3" color={statusColor[qt.status]}>Will be added to {statusLabel[qt.status]}</Chip>}
+      </form>
+    </Modal>
+  );
+}

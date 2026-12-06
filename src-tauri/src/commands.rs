@@ -1,0 +1,325 @@
+//! Tauri commands: the UI's only way to touch files. Errors are returned as strings.
+
+use crate::state::{AppState, EV_CHANGED};
+use crate::workspace::{Record, Snapshot, Workspace};
+use crate::{finance, fsutil, git, importer, repo, schema};
+use serde_json::{json, Map, Value};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use tauri::State;
+
+type S<'a> = State<'a, Arc<AppState>>;
+type R<T> = Result<T, String>;
+
+fn err<E: std::fmt::Display>(e: E) -> String {
+    e.to_string()
+}
+
+#[tauri::command]
+pub fn app_info(state: S) -> Value {
+    let s = state.settings.read().clone();
+    json!({
+        "settings": s,
+        "data_dir": fsutil::display(&crate::settings::data_dir()),
+        "workspace_open": state.workspace.read().is_some(),
+        "mcp": state.mcp_info(),
+        "version": env!("CARGO_PKG_VERSION"),
+    })
+}
+
+#[tauri::command]
+pub fn inspect_folder(path: String) -> Value {
+    let p = PathBuf::from(&path);
+    let exists = p.is_dir();
+    let is_ws = Workspace::is_initialized(&p);
+    let entries = std::fs::read_dir(&p).map(|r| r.count()).unwrap_or(0);
+    let looks_obsidian = p.join("Tracking/Projects").is_dir() || (p.join(".obsidian").is_dir() && p.join("Projects").is_dir());
+    json!({"exists": exists, "is_workspace": is_ws, "empty": entries == 0, "looks_like_obsidian_tracker": looks_obsidian})
+}
+
+#[tauri::command]
+pub fn open_workspace(state: S, path: String, create: bool, name: Option<String>) -> R<Snapshot> {
+    let p = PathBuf::from(&path);
+    if create {
+        std::fs::create_dir_all(&p).map_err(err)?;
+    }
+    if !Workspace::is_initialized(&p) && !create {
+        return Err("this folder is not a workspace yet".into());
+    }
+    let ws = state.inner().open_workspace(&p).map_err(err)?;
+    if create || !Workspace::is_initialized(&p) {
+        let n = name.unwrap_or_else(|| p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or("Workspace".into()));
+        ws.initialize(&n).map_err(err)?;
+    }
+    Ok(ws.scan())
+}
+
+#[tauri::command]
+pub fn close_workspace(state: S) -> R<()> {
+    *state.workspace.write() = None;
+    state.settings.write().workspace = None;
+    state.save_settings().map_err(err)
+}
+
+#[tauri::command]
+pub fn snapshot(state: S) -> R<Snapshot> {
+    Ok(state.ws().map_err(err)?.scan())
+}
+
+#[tauri::command]
+pub fn get_schema() -> Value {
+    schema::reference()
+}
+
+#[tauri::command]
+pub fn create_record(state: S, kind: String, fields: Map<String, Value>, body: Option<String>) -> R<Record> {
+    state.ws().map_err(err)?.create(&kind, fields, body.as_deref().unwrap_or("")).map_err(err)
+}
+
+#[tauri::command]
+pub fn update_record(state: S, id: String, changes: Map<String, Value>, body: Option<String>, base_hash: Option<String>) -> R<Record> {
+    state.ws().map_err(err)?.update(&id, changes, body.as_deref(), base_hash.as_deref()).map_err(err)
+}
+
+#[tauri::command]
+pub fn move_task(state: S, id: String, project: Option<String>) -> R<Record> {
+    let p = project.filter(|s| !s.is_empty());
+    state.ws().map_err(err)?.move_task(&id, p.as_deref()).map_err(err)
+}
+
+#[tauri::command]
+pub fn delete_record(state: S, id: String) -> R<String> {
+    state.ws().map_err(err)?.delete(&id).map_err(err)
+}
+
+#[tauri::command]
+pub fn repair_workspace(state: S) -> R<Vec<String>> {
+    state.ws().map_err(err)?.repair().map_err(err)
+}
+
+#[tauri::command]
+pub fn update_workspace_config(state: S, changes: Map<String, Value>) -> R<()> {
+    state.ws().map_err(err)?.update_config(changes).map_err(err)
+}
+
+#[tauri::command]
+pub fn search(state: S, query: String) -> R<Vec<Value>> {
+    Ok(state.ws().map_err(err)?.search(&query, None, 40))
+}
+
+#[tauri::command]
+pub fn subscription_summary(state: S) -> R<Value> {
+    let snap = state.ws().map_err(err)?.scan();
+    Ok(finance::summary(&snap.records, &snap.config))
+}
+
+/// What was paid for subscriptions between two dates (YYYY-MM-DD, inclusive).
+#[tauri::command]
+pub fn subscription_spending(state: S, from: String, to: String) -> R<Value> {
+    let (from, to) = finance::parse_range(&from, &to).map_err(err)?;
+    let snap = state.ws().map_err(err)?.scan();
+    Ok(finance::spend_between(&snap.records, &snap.config, from, to))
+}
+
+/// Money received between two dates (YYYY-MM-DD, inclusive).
+#[tauri::command]
+pub fn income_summary(state: S, from: String, to: String) -> R<Value> {
+    let (from, to) = finance::parse_range(&from, &to).map_err(err)?;
+    let snap = state.ws().map_err(err)?.scan();
+    Ok(finance::income_between(&snap.records, &snap.config, from, to))
+}
+
+// ---------------------------------------------------------------- repositories (owner UI)
+
+#[tauri::command]
+pub async fn repo_status(path: String) -> R<Value> {
+    tauri::async_runtime::spawn_blocking(move || git::status(Path::new(&path)).map_err(err)).await.map_err(err)?
+}
+
+/// Live comparison with the remote via `git ls-remote` (read-only, network, time-limited).
+#[tauri::command]
+pub async fn repo_remote_check(path: String) -> R<Value> {
+    tauri::async_runtime::spawn_blocking(move || git::remote_check(Path::new(&path)).map_err(err)).await.map_err(err)?
+}
+
+#[tauri::command]
+pub async fn repo_commits(path: String, limit: Option<usize>) -> R<Vec<Value>> {
+    tauri::async_runtime::spawn_blocking(move || git::recent_commits(Path::new(&path), limit.unwrap_or(30), None).map_err(err))
+        .await
+        .map_err(err)?
+}
+
+/// Commits per day since a date, for the activity heatmap (read-only).
+#[tauri::command]
+pub async fn repo_activity(path: String, since: String) -> R<Value> {
+    tauri::async_runtime::spawn_blocking(move || git::commit_days(Path::new(&path), &since).map_err(err)).await.map_err(err)?
+}
+
+#[tauri::command]
+pub async fn repo_docs(path: String) -> R<Vec<String>> {
+    tauri::async_runtime::spawn_blocking(move || repo::doc_files(Path::new(&path)).map_err(err)).await.map_err(err)?
+}
+
+#[tauri::command]
+pub fn repo_read_doc(path: String, rel: String) -> R<String> {
+    let p = repo::resolve(Path::new(&path), &rel).map_err(err)?;
+    let bytes = std::fs::read(&p).map_err(err)?;
+    if bytes.len() > 2 * 1024 * 1024 {
+        return Err("file is too large to preview".into());
+    }
+    Ok(String::from_utf8_lossy(&bytes).to_string())
+}
+
+#[tauri::command]
+pub fn set_repo_access(state: S, path: String, allowed: bool) -> R<Vec<String>> {
+    let n = crate::mcp::tools::norm_repo(&path);
+    {
+        let mut s = state.settings.write();
+        s.approved_repos.retain(|r| crate::mcp::tools::norm_repo(r) != n);
+        if allowed {
+            s.approved_repos.push(path.trim().replace('\\', "/"));
+        }
+    }
+    state.save_settings().map_err(err)?;
+    Ok(state.settings.read().approved_repos.clone())
+}
+
+#[tauri::command]
+pub fn path_info(path: String) -> Value {
+    let p = Path::new(&path);
+    json!({"exists": p.is_dir(), "is_repo": p.is_dir() && git::is_repo(p)})
+}
+
+// ---------------------------------------------------------------- workspace git sync
+
+#[tauri::command]
+pub async fn ws_git(state: S<'_>, action: String, message: Option<String>, url: Option<String>) -> R<Value> {
+    let ws = state.ws().map_err(err)?;
+    let root = ws.root.clone();
+    let st = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let out = match action.as_str() {
+            "status" => return git::status(&root).map_err(err),
+            "log" => return git::recent_commits(&root, 30, None).map(|v| json!(v)).map_err(err),
+            "init" => git::ws_init(&root),
+            "commit" => git::ws_commit_all(&root, message.as_deref().unwrap_or("")),
+            "pull" => git::ws_pull(&root),
+            "push" => git::ws_push(&root),
+            "remote" => git::ws_set_remote(&root, url.as_deref().unwrap_or("")),
+            _ => return Err(format!("unknown action {action}")),
+        };
+        if matches!(action.as_str(), "pull" | "init") {
+            st.emit(EV_CHANGED, json!({"paths": [], "source": "git"}));
+        }
+        out.map(|s| json!({"output": s})).map_err(err)
+    })
+    .await
+    .map_err(err)?
+}
+
+// ---------------------------------------------------------------- MCP + settings
+
+#[tauri::command]
+pub fn mcp_activity(state: S) -> Value {
+    json!(state.activity.lock().iter().cloned().collect::<Vec<_>>())
+}
+
+#[tauri::command]
+pub async fn mcp_configure(state: S<'_>, enabled: bool, port: u16) -> R<Value> {
+    {
+        let mut s = state.settings.write();
+        s.mcp_enabled = enabled;
+        s.mcp_port = port.max(1024);
+    }
+    state.save_settings().map_err(err)?;
+    state.inner().restart_mcp().await;
+    Ok(state.mcp_info())
+}
+
+#[tauri::command]
+pub fn save_preferences(state: S, theme: Option<String>, editor_command: Option<String>, tasks_view: Option<String>, spending_chart: Option<String>) -> R<()> {
+    {
+        let mut s = state.settings.write();
+        if let Some(v) = spending_chart {
+            if !matches!(v.as_str(), "bars" | "line") {
+                return Err(format!("Unknown chart style \"{v}\". Use bars or line."));
+            }
+            s.spending_chart = v;
+        }
+        if let Some(v) = tasks_view {
+            if !matches!(v.as_str(), "board" | "list" | "calendar") {
+                return Err(format!("Unknown tasks view \"{v}\". Use board, list or calendar."));
+            }
+            s.tasks_view = v;
+        }
+        if let Some(t) = theme {
+            s.theme = t;
+        }
+        if let Some(e) = editor_command {
+            s.editor_command = e;
+        }
+    }
+    state.save_settings().map_err(err)
+}
+
+#[tauri::command]
+pub fn open_in_editor(state: S, path: String) -> R<()> {
+    let editor = state.settings.read().editor_command.clone();
+    spawn_detached("cmd", &["/C", &editor, &path])
+}
+
+#[tauri::command]
+pub fn open_terminal(path: String) -> R<()> {
+    if spawn_detached("wt", &["-d", &path]).is_ok() {
+        return Ok(());
+    }
+    spawn_detached("cmd", &["/C", "start", "", "/D", &path, "cmd"])
+}
+
+fn spawn_detached(cmd: &str, args: &[&str]) -> R<()> {
+    let mut c = std::process::Command::new(cmd);
+    c.args(args);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x0800_0000);
+    }
+    c.spawn().map(|_| ()).map_err(|e| format!("could not start `{cmd}`: {e}"))
+}
+
+#[tauri::command]
+pub fn import_obsidian(state: S, source: String, share_repos: bool) -> R<importer::ImportResult> {
+    let ws = state.ws().map_err(err)?;
+    let res = importer::import_obsidian(&ws, Path::new(&source)).map_err(err)?;
+    if share_repos && !res.repositories.is_empty() {
+        let mut s = state.settings.write();
+        for r in &res.repositories {
+            let n = crate::mcp::tools::norm_repo(r);
+            if !s.approved_repos.iter().any(|x| crate::mcp::tools::norm_repo(x) == n) {
+                s.approved_repos.push(r.replace('\\', "/"));
+            }
+        }
+    }
+    state.save_settings().map_err(err)?;
+    state.emit(EV_CHANGED, json!({"paths": [], "source": "import"}));
+    Ok(res)
+}
+
+/// Anonymous mode: switch it on/off and/or mark a project as hidden. Returns the new settings.
+#[tauri::command]
+pub fn set_anonymous(state: S, enabled: Option<bool>, project: Option<String>, hidden: Option<bool>) -> R<crate::settings::Settings> {
+    {
+        let mut s = state.settings.write();
+        if let Some(e) = enabled {
+            s.anonymous_mode = e;
+        }
+        if let (Some(p), Some(h)) = (project, hidden) {
+            s.anonymous_projects.retain(|x| x != &p);
+            if h {
+                s.anonymous_projects.push(p);
+            }
+        }
+    }
+    state.save_settings().map_err(err)?;
+    Ok(state.settings.read().clone())
+}

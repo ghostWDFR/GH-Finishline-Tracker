@@ -1,0 +1,333 @@
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { AnimatePresence, motion } from "motion/react";
+import clsx from "clsx";
+import {
+  BookOpen,
+  Bot,
+  CreditCard,
+  Wallet,
+  FileText,
+  FolderKanban,
+  GitBranch,
+  LayoutDashboard,
+  ListTodo,
+  Minus,
+  Moon,
+  Search,
+  Settings,
+  Square,
+  Sun,
+  X,
+  Plus,
+  CircleAlert,
+  CheckCircle2,
+  Info,
+  Eye,
+  EyeOff,
+} from "lucide-react";
+import { useMemo, useState, type ReactNode } from "react";
+import { useAnon } from "../lib/anon";
+import { findTheme, nextTheme } from "../lib/themes";
+import { useRecords, useStore, type View } from "../lib/store";
+import { isOpenTask, isOverdue, priorityColor, sortProjects, str, title } from "../lib/meta";
+import { Button, Dot, Kbd, Modal, spring } from "./ui";
+
+const win = getCurrentWindow();
+
+export function TitleBar() {
+  const name = useStore((s) => s.snap?.name);
+  const theme = findTheme(useStore((s) => s.info?.settings.theme));
+  const setTheme = useStore((s) => s.setTheme);
+  const setPalette = useStore((s) => s.setPalette);
+  const lastExternal = useStore((s) => s.lastExternal);
+  const fresh = Date.now() - lastExternal < 4000;
+  return (
+    <div className="drag relative z-50 flex h-10 shrink-0 items-center border-b border-line-soft bg-panel pl-3" onDoubleClick={() => win.toggleMaximize()}>
+      <div className="flex min-w-0 items-center gap-2.5 w-[300px]">
+        <Logo />
+        <span className="display whitespace-nowrap text-sm font-semibold tracking-tight">GH Finishline Tracker</span>
+        {name && <span className="min-w-0 truncate text-xs text-faint">/ {name}</span>}
+      </div>
+      <button
+        onClick={() => setPalette(true)}
+        className="no-drag mx-auto flex h-7 w-[380px] items-center gap-2 rounded-lg border border-line bg-bg px-2.5 text-sm text-faint hover:border-faint hover:text-muted transition-colors"
+      >
+        <Search size={14} />
+        <span className="flex-1 text-left">Search or run a command</span>
+        <Kbd>Ctrl</Kbd>
+        <Kbd>K</Kbd>
+      </button>
+      <div className="no-drag flex items-center gap-1 pr-1">
+        {name && <AnonToggle />}
+        <AnimatePresence>
+          {fresh && (
+            <motion.span
+              initial={{ opacity: 0, x: 6 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0 }}
+              className="mr-2 flex items-center gap-1.5 text-xs text-muted"
+            >
+              <Dot color="var(--ok)" pulse /> Synced from disk
+            </motion.span>
+          )}
+        </AnimatePresence>
+        <button
+          className="grid size-8 place-items-center rounded-md text-muted hover:bg-hover hover:text-text"
+          onClick={() => setTheme(nextTheme(theme.id).id)}
+          title={`Theme: ${theme.label}. Click for ${nextTheme(theme.id).label}`}
+        >
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.span key={theme.id} initial={{ rotate: -90, opacity: 0 }} animate={{ rotate: 0, opacity: 1 }} exit={{ rotate: 90, opacity: 0 }} transition={{ duration: 0.18 }}>
+              {theme.mode === "dark" ? <Moon size={15} /> : <Sun size={15} />}
+            </motion.span>
+          </AnimatePresence>
+        </button>
+        <div className="mx-1 h-4 w-px bg-line" />
+        <button className="grid h-10 w-11 place-items-center text-muted hover:bg-hover hover:text-text" onClick={() => win.minimize()} aria-label="Minimize">
+          <Minus size={15} />
+        </button>
+        <button className="grid h-10 w-11 place-items-center text-muted hover:bg-hover hover:text-text" onClick={() => win.toggleMaximize()} aria-label="Maximize">
+          <Square size={12} />
+        </button>
+        <button className="grid h-10 w-11 place-items-center text-muted hover:bg-[#e81123] hover:text-white" onClick={() => win.close()} aria-label="Close">
+          <X size={16} />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** Title-bar switch for anonymous (screen-sharing) mode. Turning it off asks for confirmation. */
+function AnonToggle() {
+  const on = useStore((s) => !!s.info?.settings.anonymous_mode);
+  const count = useStore((s) => s.info?.settings.anonymous_projects.length ?? 0);
+  const setAnonymous = useStore((s) => s.setAnonymous);
+  const toast = useStore((s) => s.toast);
+  const [confirm, setConfirm] = useState(false);
+  const turnOn = async () => {
+    await setAnonymous({ enabled: true });
+    if (count === 0) toast("Anonymous mode is on. Choose which projects to hide on a project's page or in Settings.", "info");
+  };
+  return (
+    <>
+      <button
+        role="switch"
+        aria-checked={on}
+        onClick={() => (on ? setConfirm(true) : turnOn())}
+        title={on ? `Anonymous mode: ${count} project${count === 1 ? "" : "s"} hidden` : "Anonymous mode is off"}
+        className={clsx(
+          "mr-1 flex h-7 items-center gap-2 rounded-full border pl-2.5 pr-1 text-xs font-medium transition-colors",
+          on ? "border-[color-mix(in_oklab,var(--violet)_50%,transparent)] bg-[color-mix(in_oklab,var(--violet)_14%,transparent)] text-violet" : "border-line text-muted hover:text-text",
+        )}
+      >
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.span key={on ? "on" : "off"} initial={{ scale: 0.6, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.6, opacity: 0 }} transition={{ duration: 0.15 }}>
+            {on ? <EyeOff size={14} /> : <Eye size={14} />}
+          </motion.span>
+        </AnimatePresence>
+        Anonymous
+        <span className={clsx("relative h-4 w-7 rounded-full transition-colors duration-200", on ? "bg-violet" : "bg-line")}>
+          <motion.span className="absolute top-0.5 size-3 rounded-full bg-white shadow" animate={{ left: on ? 14 : 2 }} transition={spring} />
+        </span>
+      </button>
+      <Modal open={confirm} onClose={() => setConfirm(false)} title="Turn off anonymous mode?" width={440}>
+        <div className="space-y-4 p-5 pt-3">
+          <p className="text-sm text-muted">
+            {count > 0
+              ? `${count} hidden project${count === 1 ? " becomes" : "s become"} readable on screen: names, tasks, repositories, documents and reports.`
+              : "No projects are hidden right now, but projects you mark later will be visible."}{" "}
+            Make sure you are not sharing or recording your screen.
+          </p>
+          <div className="flex justify-end gap-2">
+            <Button variant="primary" autoFocus onClick={() => setConfirm(false)}>
+              Keep hidden
+            </Button>
+            <Button
+              variant="danger"
+              onClick={async () => {
+                setConfirm(false);
+                await setAnonymous({ enabled: false });
+              }}
+            >
+              Turn off
+            </Button>
+          </div>
+        </div>
+      </Modal>
+    </>
+  );
+}
+
+export function Logo({ size = 18 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden>
+      <rect x="2" y="5" width="15" height="3" rx="1.5" fill="var(--accent)" />
+      <rect x="2" y="10.5" width="11" height="3" rx="1.5" fill="var(--p1)" />
+      <rect x="2" y="16" width="7" height="3" rx="1.5" fill="var(--p3)" />
+      <g fill="var(--text)">
+        <rect x="19" y="4" width="1.6" height="1.6" />
+        <rect x="20.6" y="5.6" width="1.6" height="1.6" />
+        <rect x="19" y="7.2" width="1.6" height="1.6" />
+        <rect x="20.6" y="8.8" width="1.6" height="1.6" />
+        <rect x="19" y="10.4" width="1.6" height="1.6" />
+        <rect x="20.6" y="12" width="1.6" height="1.6" />
+        <rect x="19" y="13.6" width="1.6" height="1.6" />
+        <rect x="20.6" y="15.2" width="1.6" height="1.6" />
+        <rect x="19" y="16.8" width="1.6" height="1.6" />
+        <rect x="20.6" y="18.4" width="1.6" height="1.6" />
+      </g>
+    </svg>
+  );
+}
+
+const NAV: { view: View; label: string; icon: ReactNode; key: string }[] = [
+  { view: "dashboard", label: "Dashboard", icon: <LayoutDashboard size={16} />, key: "1" },
+  { view: "tasks", label: "Tasks", icon: <ListTodo size={16} />, key: "2" },
+  { view: "projects", label: "Projects", icon: <FolderKanban size={16} />, key: "3" },
+  { view: "repositories", label: "Repositories", icon: <GitBranch size={16} />, key: "4" },
+  { view: "subscriptions", label: "Subscriptions", icon: <CreditCard size={16} />, key: "5" },
+  { view: "income", label: "Income", icon: <Wallet size={16} />, key: "6" },
+  { view: "docs", label: "Documentation", icon: <BookOpen size={16} />, key: "7" },
+  { view: "reports", label: "Reports", icon: <FileText size={16} />, key: "8" },
+  { view: "agents", label: "Agents", icon: <Bot size={16} />, key: "9" },
+];
+
+export { NAV };
+
+/** Element inside the sidebar that hosts drop areas rendered by the task board. */
+export const SIDEBAR_DROP_ID = "sidebar-drop-areas";
+
+export function Sidebar() {
+  const route = useStore((s) => s.route);
+  const go = useStore((s) => s.go);
+  const openQuickTask = useStore((s) => s.openQuickTask);
+  const projects = useRecords("project");
+  const tasks = useRecords("task");
+  const mcp = useStore((s) => s.info?.mcp);
+  const activity = useStore((s) => s.activity);
+  const recentAgent = activity[0] && Date.now() - Date.parse(activity[0].time) < 60_000;
+  const anon = useAnon();
+
+  const counts = useMemo(() => {
+    const open = tasks.filter(isOpenTask);
+    return { tasks: open.length, overdue: open.filter(isOverdue).length };
+  }, [tasks]);
+  const live = useMemo(
+    () => sortProjects(projects.filter((p) => ["active", "blocked", "idea"].includes(str(p, "status") || "active"))).slice(0, 9),
+    [projects],
+  );
+
+  return (
+    <nav className="relative flex w-[232px] shrink-0 flex-col border-r border-line-soft bg-panel">
+      {/* While a task card is dragged, the board draws its "archive" and "delete" drop areas here. */}
+      <div id={SIDEBAR_DROP_ID} className="pointer-events-none absolute inset-0 z-30" />
+      <div className="px-3 pt-3">
+        <button
+          onClick={() => openQuickTask()}
+          className="group flex h-8.5 w-full items-center gap-2 rounded-lg bg-accent px-3 text-sm font-semibold text-accent-ink transition-[filter,transform] hover:brightness-110 active:scale-[0.98]"
+        >
+          <Plus size={16} strokeWidth={2.5} className="transition-transform group-hover:rotate-90" />
+          New task
+          <span className="ml-auto text-[11px] font-medium opacity-60">Ctrl N</span>
+        </button>
+      </div>
+      <div className="mt-3 flex flex-col gap-px px-2">
+        {NAV.map((n) => {
+          const active = route.view === n.view || (n.view === "projects" && route.view === "project");
+          return (
+            <button
+              key={n.view}
+              onClick={() => go({ view: n.view })}
+              className={clsx(
+                "relative flex h-8 items-center gap-2.5 rounded-lg px-2.5 text-sm transition-colors",
+                active ? "text-text" : "text-muted hover:text-text hover:bg-hover/60",
+              )}
+            >
+              {active && <motion.span layoutId="nav-active" className="absolute inset-0 rounded-lg bg-raised border border-line" transition={spring} />}
+              <span className="relative">{n.icon}</span>
+              <span className="relative flex-1 text-left">{n.label}</span>
+              {n.view === "tasks" && counts.tasks > 0 && (
+                <span className={clsx("relative tabular text-xs", counts.overdue ? "text-p1" : "text-faint")}>
+                  {counts.overdue ? `${counts.overdue} late` : counts.tasks}
+                </span>
+              )}
+              {n.view === "agents" && (
+                <span className="relative">
+                  <Dot color={mcp?.running ? "var(--ok)" : "var(--faint)"} pulse={!!recentAgent} />
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="mt-5 flex items-center justify-between px-5 pb-1.5">
+        <span className="text-xs font-medium text-faint">Projects in play</span>
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto px-2 pb-2">
+        {live.map((p) => {
+          const active = route.view === "project" && route.id === p.id;
+          const prio = str(p, "priority");
+          return (
+            <button
+              key={p.id}
+              onClick={() => go({ view: "project", id: p.id })}
+              className={clsx(
+                "relative flex h-7.5 items-center gap-2.5 rounded-lg px-2.5 text-sm transition-colors",
+                active ? "text-text" : "text-muted hover:text-text hover:bg-hover/60",
+              )}
+            >
+              {active && <motion.span layoutId="nav-active" className="absolute inset-0 rounded-lg bg-raised border border-line" transition={spring} />}
+              <span className="relative h-3 w-1 rounded-full" style={{ background: priorityColor[prio] ?? "var(--faint)" }} />
+              <span className={clsx("relative flex-1 truncate text-left", anon.cls(p.id))}>{title(p)}</span>
+              <span className="relative tabular text-2xs text-faint">{prio}</span>
+            </button>
+          );
+        })}
+        {live.length === 0 && <p className="px-3 py-2 text-xs text-faint">Active projects appear here.</p>}
+      </div>
+
+      <div className="border-t border-line-soft p-2">
+        <button
+          onClick={() => go({ view: "settings" })}
+          className={clsx(
+            "flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-sm",
+            route.view === "settings" ? "bg-raised text-text" : "text-muted hover:bg-hover/60 hover:text-text",
+          )}
+        >
+          <Settings size={16} /> Settings
+        </button>
+      </div>
+    </nav>
+  );
+}
+
+export function Toasts() {
+  const toasts = useStore((s) => s.toasts);
+  return (
+    <div className="pointer-events-none fixed bottom-5 left-1/2 z-[200] flex -translate-x-1/2 flex-col items-center gap-2">
+      <AnimatePresence>
+        {toasts.map((t) => (
+          <motion.div
+            key={t.id}
+            layout
+            initial={{ opacity: 0, y: 20, scale: 0.95 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 8, scale: 0.97, transition: { duration: 0.14 } }}
+            transition={spring}
+            className="pointer-events-auto flex max-w-[560px] items-start gap-2.5 rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm shadow-[var(--shadow-pop)]"
+          >
+            {t.kind === "error" ? (
+              <CircleAlert size={16} className="mt-0.5 shrink-0 text-p1" />
+            ) : t.kind === "ok" ? (
+              <CheckCircle2 size={16} className="mt-0.5 shrink-0 text-ok" />
+            ) : (
+              <Info size={16} className="mt-0.5 shrink-0 text-p3" />
+            )}
+            <span className="selectable">{t.text}</span>
+          </motion.div>
+        ))}
+      </AnimatePresence>
+    </div>
+  );
+}

@@ -1,0 +1,366 @@
+import clsx from "clsx";
+import { EyeOff } from "lucide-react";
+import { useAnon } from "../lib/anon";
+import { title } from "../lib/meta";
+import { THEMES, findTheme, themeAttrs } from "../lib/themes";
+import { useRecords } from "../lib/store";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { FolderOpen, GitBranch, Import, Wrench } from "lucide-react";
+import { useEffect, useState } from "react";
+import { api, errorText, type Commit, type RepoStatus } from "../lib/api";
+import { relDay } from "../lib/meta";
+import { useStore } from "../lib/store";
+import { Button, Chip, InlineInput, Label, PageHeader, Panel, Spinner } from "../components/ui";
+import { revealFolder } from "./Projects";
+
+export function SettingsView() {
+  const info = useStore((s) => s.info);
+  const snap = useStore((s) => s.snap);
+  const setTheme = useStore((s) => s.setTheme);
+  const theme = findTheme(info?.settings.theme);
+  const toast = useStore((s) => s.toast);
+  const reload = useStore((s) => s.reload);
+  const refreshInfo = useStore((s) => s.refreshInfo);
+  const boot = useStore((s) => s.boot);
+  const [repairing, setRepairing] = useState(false);
+
+  return (
+    <div className="h-full overflow-y-auto">
+      <PageHeader title="Settings" />
+      <div className="grid max-w-[1100px] grid-cols-2 gap-5 px-8 pb-10 max-[1150px]:grid-cols-1">
+        <Panel title="Workspace">
+          <div className="space-y-4 px-5 pb-5">
+            <div>
+              <Label>Folder</Label>
+              <div className="flex gap-2">
+                <div className="field selectable truncate font-mono !text-xs">{snap?.root}</div>
+                <Button icon={<FolderOpen size={14} />} onClick={() => snap && revealFolder(snap.root)}>
+                  Show
+                </Button>
+              </div>
+              <p className="mt-1.5 text-xs text-faint">All your data lives here as Markdown. You can edit, copy or back it up with any tool.</p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                onClick={async () => {
+                  await api.closeWorkspace();
+                  useStore.setState({ snap: null });
+                  await boot();
+                }}
+              >
+                Switch workspace
+              </Button>
+              <Button
+                icon={repairing ? <Spinner /> : <Wrench size={14} />}
+                onClick={async () => {
+                  setRepairing(true);
+                  try {
+                    const changed = await api.repair();
+                    await reload();
+                    toast(changed.length ? `Assigned ids in ${changed.length} files` : "Nothing to repair — every record has an id", "ok");
+                  } catch (e) {
+                    toast(errorText(e), "error");
+                  }
+                  setRepairing(false);
+                }}
+              >
+                Repair missing ids
+              </Button>
+            </div>
+            {snap && snap.issues.length > 0 && (
+              <div className="rounded-lg border border-line bg-bg p-3 text-xs text-orange">
+                {snap.issues.slice(0, 8).map((i) => (
+                  <div key={i}>{i}</div>
+                ))}
+              </div>
+            )}
+            {snap && <InvalidRecords />}
+          </div>
+        </Panel>
+
+        <Panel title="Appearance & tools">
+          <div className="space-y-4 px-5 pb-5">
+            <div>
+              <Label>Theme</Label>
+              <div className="flex flex-wrap gap-1.5">
+                {THEMES.map((t) => (
+                  <button
+                    key={t.id}
+                    aria-pressed={t.id === theme.id}
+                    onClick={() => setTheme(t.id)}
+                    className={clsx(
+                      "flex items-center gap-2 rounded-lg border py-1.5 pr-3 pl-2 text-sm transition-colors",
+                      t.id === theme.id ? "border-accent bg-raised text-text" : "border-line text-muted hover:bg-hover hover:text-text",
+                    )}
+                  >
+                    {/* The swatch takes its colours from the preset's own tokens. */}
+                    <span {...themeAttrs(t)} className="flex size-4 overflow-hidden rounded-full" style={{ boxShadow: "0 0 0 1px var(--line)" }}>
+                      <span className="flex-1" style={{ background: "var(--bg)" }} />
+                      <span className="flex-1" style={{ background: "var(--accent)" }} />
+                    </span>
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div>
+              <Label hint="used by “Open in editor”">Editor command</Label>
+              <InlineInput
+                value={info?.settings.editor_command ?? "code"}
+                onCommit={async (v) => {
+                  await api.savePreferences({ editorCommand: v.trim() || "code" });
+                  await refreshInfo();
+                  toast("Editor command saved", "ok");
+                }}
+              />
+            </div>
+            <div>
+              <Label>App data</Label>
+              <div className="field selectable truncate font-mono !text-xs">{info?.data_dir}</div>
+              <p className="mt-1.5 text-xs text-faint">Settings live in this folder next to the program, not in AppData. The webview keeps no data between runs. Version {info?.version}.</p>
+            </div>
+          </div>
+        </Panel>
+
+        <AnonymousSettings />
+        <GitSync />
+        <ImportObsidian />
+        <About version={info?.version} />
+      </div>
+    </div>
+  );
+}
+
+const AUTHOR = "ghostWDFR";
+const AUTHOR_URL = "https://github.com/ghostWDFR";
+
+function About({ version }: { version?: string }) {
+  return (
+    <Panel title="About">
+      <div className="space-y-1.5 px-5 pb-5 text-sm text-muted">
+        <p>GH Finishline Tracker{version ? ` ${version}` : ""}</p>
+        <p>
+          Made by{" "}
+          <button className="text-accent hover:underline" title={AUTHOR_URL} onClick={() => openUrl(AUTHOR_URL).catch(() => undefined)}>
+            {AUTHOR}
+          </button>
+          . Opens GitHub in your browser.
+        </p>
+        <p className="text-xs text-faint">© 2026 {AUTHOR}. All rights reserved.</p>
+      </div>
+    </Panel>
+  );
+}
+
+function InvalidRecords() {
+  const records = useStore((s) => s.snap?.records ?? []);
+  const bad = records.filter((r) => r.issues.length > 0);
+  if (!bad.length) return null;
+  return (
+    <div>
+      <Label>Files that need attention</Label>
+      <ul className="space-y-1 text-xs">
+        {bad.slice(0, 12).map((r) => (
+          <li key={r.path} className="flex gap-2">
+            <span className="truncate font-mono text-muted">{r.path}</span>
+            <span className="ml-auto shrink-0 text-orange">{r.issues[0]}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function AnonymousSettings() {
+  const projects = useRecords("project");
+  const anon = useAnon();
+  const setAnonymous = useStore((s) => s.setAnonymous);
+  return (
+    <Panel title={<span className="flex items-center gap-2"><EyeOff size={14} className="text-muted" /> Anonymous mode</span>}>
+      <div className="space-y-3 px-5 pb-5">
+        <p className="text-sm text-muted">
+          For streams, screenshots and screen sharing. While the mode is on (switch in the title bar), everything that belongs to the projects
+          checked below is blurred: names, tasks, repositories, documents, reports and related subscriptions.
+        </p>
+        <div className={clsx("text-xs", anon.on ? "text-violet" : "text-faint")}>{anon.on ? "Anonymous mode is on." : "Anonymous mode is off."}</div>
+        <ul className="max-h-64 space-y-0.5 overflow-y-auto">
+          {projects.map((p) => (
+            <li key={p.id}>
+              <label className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm hover:bg-hover">
+                <input
+                  type="checkbox"
+                  className="accent-[var(--violet)]"
+                  checked={anon.marked.has(p.id)}
+                  onChange={(e) => setAnonymous({ project: p.id, hidden: e.target.checked })}
+                />
+                <span className={anon.cls(p.id)}>{title(p)}</span>
+              </label>
+            </li>
+          ))}
+          {projects.length === 0 && <li className="text-sm text-faint">No projects yet.</li>}
+        </ul>
+      </div>
+    </Panel>
+  );
+}
+
+function GitSync() {
+  const toast = useStore((s) => s.toast);
+  const [status, setStatus] = useState<RepoStatus | null>(null);
+  const [log, setLog] = useState<Commit[]>([]);
+  const [msg, setMsg] = useState("");
+  const [remote, setRemote] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
+  const [out, setOut] = useState("");
+
+  const refresh = async () => {
+    try {
+      const s = (await api.wsGit("status")) as RepoStatus;
+      setStatus(s);
+      if (s.is_repo) setLog(((await api.wsGit("log")) as Commit[]) ?? []);
+    } catch (e) {
+      setOut(errorText(e));
+    }
+  };
+  useEffect(() => {
+    refresh();
+  }, []);
+
+  const run = async (action: string, extra?: { message?: string; url?: string }) => {
+    setBusy(action);
+    try {
+      const r = (await api.wsGit(action, extra)) as { output?: string };
+      setOut((r?.output ?? "").trim() || "Done.");
+      toast(`git ${action} finished`, "ok");
+      if (action === "commit") setMsg("");
+    } catch (e) {
+      setOut(errorText(e));
+      toast(`git ${action} failed — see the output below`, "error");
+    }
+    setBusy(null);
+    refresh();
+  };
+
+  return (
+    <Panel title={<span className="flex items-center gap-2"><GitBranch size={14} className="text-muted" /> Sync with Git</span>}>
+      <div className="space-y-4 px-5 pb-5">
+        {!status ? (
+          <Spinner />
+        ) : !status.is_repo ? (
+          <>
+            <p className="text-sm text-muted">The workspace is not a Git repository. Initialize one to keep history and sync through GitHub, GitLab or any Git remote.</p>
+            <Button variant="primary" onClick={() => run("init")} disabled={!!busy}>
+              Initialize Git
+            </Button>
+          </>
+        ) : (
+          <>
+            <div className="flex flex-wrap items-center gap-2 text-sm">
+              <Chip color="var(--p3)">{status.branch}</Chip>
+              <span className="text-muted">{status.changes?.length ?? 0} changed files</span>
+              {status.upstream && (
+                <span className="text-muted">
+                  · ↑{status.ahead} ↓{status.behind} {status.upstream}
+                </span>
+              )}
+              {!!status.conflicts && <Chip color="var(--p1)">{status.conflicts} conflicts</Chip>}
+            </div>
+            {!!status.conflicts && (
+              <p className="rounded-lg bg-[color-mix(in_oklab,var(--p1)_10%,transparent)] p-3 text-xs text-p1">
+                Some files have merge conflicts. Open them in your editor, keep the right lines, remove the &lt;&lt;&lt;&lt;&lt;&lt;&lt; / &gt;&gt;&gt;&gt;&gt;&gt;&gt; markers, then commit. The app refreshes automatically.
+              </p>
+            )}
+            <div className="flex gap-2">
+              <input className="field" placeholder="Commit message" value={msg} onChange={(e) => setMsg(e.target.value)} />
+              <Button variant="primary" disabled={!msg.trim() || !!busy} onClick={() => run("commit", { message: msg })}>
+                Commit all
+              </Button>
+            </div>
+            <div className="flex gap-2">
+              <Button disabled={!!busy || !status.remote} onClick={() => run("pull")}>
+                {busy === "pull" ? <Spinner /> : null} Pull
+              </Button>
+              <Button disabled={!!busy || !status.remote} onClick={() => run("push")}>
+                {busy === "push" ? <Spinner /> : null} Push
+              </Button>
+            </div>
+            <div>
+              <Label hint={status.remote ?? "no remote"}>Remote URL</Label>
+              <div className="flex gap-2">
+                <input className="field font-mono !text-xs" placeholder="git@github.com:me/workspace.git" value={remote} onChange={(e) => setRemote(e.target.value)} />
+                <Button disabled={!remote.trim() || !!busy} onClick={() => run("remote", { url: remote.trim() })}>
+                  Set
+                </Button>
+              </div>
+            </div>
+            {log.length > 0 && (
+              <ul className="space-y-1 text-xs">
+                {log.slice(0, 5).map((c) => (
+                  <li key={c.hash} className="flex gap-2">
+                    <span className="font-mono text-faint">{c.short}</span>
+                    <span className="truncate">{c.subject}</span>
+                    <span className="ml-auto shrink-0 text-faint">{relDay(c.date)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>
+        )}
+        {out && <pre className="selectable max-h-40 overflow-auto rounded-lg bg-bg p-3 font-mono text-[11px] text-muted">{out}</pre>}
+      </div>
+    </Panel>
+  );
+}
+
+export function ImportObsidian({ compact }: { compact?: boolean }) {
+  const toast = useStore((s) => s.toast);
+  const refreshInfo = useStore((s) => s.refreshInfo);
+  const [src, setSrc] = useState("");
+  const [share, setShare] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<string>("");
+  const run = async () => {
+    setBusy(true);
+    try {
+      const r = await api.importObsidian(src, share);
+      await refreshInfo();
+      setResult(`Imported ${r.projects.length} projects and ${r.reports.length} reports.${r.skipped.length ? ` Skipped: ${r.skipped.join(", ")}.` : ""}`);
+      toast(`Imported ${r.projects.length} projects`, "ok");
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+    setBusy(false);
+  };
+  const body = (
+    <div className="space-y-3">
+      <p className="text-sm text-muted">Bring in project pages and reports from an Obsidian vault that has a Projects folder. The vault itself is only read.</p>
+      <div className="flex gap-2">
+        <input className="field font-mono !text-xs" value={src} onChange={(e) => setSrc(e.target.value)} placeholder="Path to the Obsidian vault" />
+        <Button
+          icon={<FolderOpen size={14} />}
+          onClick={async () => {
+            const d = await openDialog({ directory: true, title: "Choose the Obsidian tracker folder" });
+            if (typeof d === "string") setSrc(d);
+          }}
+        >
+          Browse
+        </Button>
+      </div>
+      <label className="flex items-center gap-2 text-xs text-muted">
+        <input type="checkbox" checked={share} onChange={(e) => setShare(e.target.checked)} className="accent-[var(--accent)]" />
+        Let agents read the imported repositories (read-only)
+      </label>
+      <Button variant="primary" icon={busy ? <Spinner /> : <Import size={14} />} disabled={!src.trim() || busy} onClick={run}>
+        Import
+      </Button>
+      {result && <p className="text-sm text-ok">{result}</p>}
+    </div>
+  );
+  if (compact) return body;
+  return (
+    <Panel title="Import from Obsidian">
+      <div className="px-5 pb-5">{body}</div>
+    </Panel>
+  );
+}

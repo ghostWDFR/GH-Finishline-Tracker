@@ -1,0 +1,48 @@
+# Dependencies
+node_modules/
+
+# Frontend build output
+dist/
+*.tsbuildinfo
+
+# Rust / Tauri build output (target is several GB; gen/ is regenerated on every build)
+src-tauri/target/
+src-tauri/gen/
+# Temp folders created by Rust tests inside the crate (tempfile::tempdir_in)
+src-tauri/.tmp*/
+
+# Portable app data created next to the dev/release exe (settings, WebView cache)
+finishline-data/
+gh-finishline-data/
+
+# Packaged release builds (publish these as GitHub Releases, not in the repo)
+release/
+*.zip
+*.sha256
+
+# Local files
+*.local.*
+
+# Secrets and local environment — never commit
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+
+# Logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# Editor settings
+.vscode/*
+!.vscode/extensions.json
+.idea/
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini

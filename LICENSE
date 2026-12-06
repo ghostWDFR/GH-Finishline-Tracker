@@ -1,0 +1,57 @@
+GH Finishline Tracker — Source-Available License
+
+Copyright (c) 2026 ghostWDFR. All rights reserved.
+
+The source code in this repository is published so that anyone can inspect how
+the software works. It is not open-source software. No rights are granted
+except those listed below.
+
+1. What you may do
+
+   a. Read and review the source code.
+   b. Build the software from unmodified source code and run that build on your
+      own devices, for your own use, including to verify that an official
+      release matches the source code.
+   c. Use the official releases published by the copyright holder, for personal
+      or commercial work.
+   d. Report issues and propose changes to the copyright holder.
+
+2. What you may not do without prior written permission
+
+   a. Copy, publish or redistribute the source code or any build of it, in whole
+      or in part, except as an unavoidable part of the actions in section 1.
+   b. Modify the source code or create derivative works, except for changes you
+      propose to the copyright holder under section 1(d).
+   c. Use the source code, or parts of it, in another product or project.
+   d. Sell, sublicense, rent or offer the software as a service.
+   e. Remove or change this license or any copyright notice.
+
+3. Contributions
+
+   If you submit a change, you grant the copyright holder a perpetual,
+   worldwide, royalty-free, irrevocable right to use, modify and distribute it
+   as part of the software under any terms.
+
+4. Hosting platforms
+
+   If this repository is hosted on a platform whose terms of service give its
+   users limited rights to view or fork public repositories on that platform,
+   those rights apply only as far as those terms require. They do not extend
+   the rights in section 1.
+
+5. Third-party components
+
+   Libraries used by the software remain under their own licenses.
+
+6. Termination
+
+   Your rights under this license end automatically if you break its terms.
+
+7. No warranty
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+   COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+   IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+   CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

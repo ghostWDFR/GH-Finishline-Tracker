@@ -1,0 +1,203 @@
+//! Record schemas: the single definition of record types, fields and allowed values.
+//! Used by the UI (via `get_schema`), the MCP server (validation + tool descriptions) and docs.
+
+use serde_json::{json, Value};
+
+pub const SCHEMA_VERSION: u32 = 1;
+
+pub const PROJECT_STATUSES: &[&str] = &["idea", "active", "paused", "blocked", "done", "abandoned", "archived"];
+pub const PROJECT_PRIORITIES: &[&str] = &["P1", "P2", "P3", "P4"];
+pub const PROJECT_STAGES: &[&str] =
+    &["concept", "prototype", "vertical-slice", "alpha", "beta", "release-candidate", "released"];
+pub const EFFORTS: &[&str] = &["S", "M", "L", "XL", "unknown"];
+pub const COMPLEXITIES: &[&str] = &["low", "medium", "high", "very-high", "unknown"];
+
+pub const TASK_STATUSES: &[&str] = &["backlog", "todo", "in_progress", "blocked", "review", "done", "archived"];
+pub const TASK_PRIORITIES: &[&str] = &["critical", "high", "medium", "low", "someday"];
+
+pub const SUB_STATUSES: &[&str] = &["active", "paused", "cancelled", "archived"];
+pub const BILLING_PERIODS: &[&str] = &["weekly", "monthly", "quarterly", "yearly", "custom"];
+
+pub const MILESTONE_STATUSES: &[&str] = &["planned", "active", "done", "dropped"];
+pub const REPORT_KINDS: &[&str] = &["review", "analysis", "priority-review", "tech-debt", "docs-gap", "summary", "other"];
+
+pub const RECORD_TYPES: &[&str] = &["project", "task", "subscription", "income", "milestone", "report", "doc", "note"];
+
+/// Project fields an agent may NOT change through MCP: repository paths decide what agents
+/// can read, so only the owner may set them in the app.
+pub const AGENT_PROTECTED_PROJECT_FIELDS: &[&str] = &["repositories", "repository", "path", "id", "type"];
+
+pub fn allowed(kind: &str, field: &str) -> Option<&'static [&'static str]> {
+    Some(match (kind, field) {
+        ("project", "status") => PROJECT_STATUSES,
+        ("project", "priority") => PROJECT_PRIORITIES,
+        ("project", "stage") => PROJECT_STAGES,
+        ("project", "remaining_effort") => EFFORTS,
+        ("project", "complexity") => COMPLEXITIES,
+        ("task", "status") => TASK_STATUSES,
+        ("task", "priority") => TASK_PRIORITIES,
+        ("subscription", "status") => SUB_STATUSES,
+        ("subscription", "billing_period") => BILLING_PERIODS,
+        ("milestone", "status") => MILESTONE_STATUSES,
+        ("report", "kind") => REPORT_KINDS,
+        _ => return None,
+    })
+}
+
+/// Validate one field value. Returns a human-readable problem, if any.
+pub fn check_field(kind: &str, field: &str, value: &Value) -> Option<String> {
+    if value.is_null() {
+        return None;
+    }
+    if let Some(list) = allowed(kind, field) {
+        match value.as_str() {
+            Some(s) if list.contains(&s) => {}
+            _ => return Some(format!("`{field}` must be one of: {}", list.join(", "))),
+        }
+    }
+    let is_date_field = matches!(
+        field,
+        "created" | "updated" | "completed" | "received" | "due" | "next_payment" | "started" | "cancelled_on" | "last_activity" | "last_reviewed" | "target_date"
+    );
+    if is_date_field {
+        let ok = value.as_str().map(|s| chrono::NaiveDate::parse_from_str(&s[..s.len().min(10)], "%Y-%m-%d").is_ok()).unwrap_or(false);
+        if !ok {
+            return Some(format!("`{field}` must be a date in YYYY-MM-DD format"));
+        }
+    }
+    match field {
+        "progress" => {
+            let ok = value.as_f64().map(|n| (0.0..=100.0).contains(&n)).unwrap_or(false);
+            if !ok {
+                return Some("`progress` must be a number 0–100".into());
+            }
+        }
+        "value" if kind == "project" => {
+            let ok = value.as_f64().map(|n| (1.0..=5.0).contains(&n)).unwrap_or(false);
+            if !ok {
+                return Some("`value` must be a number 1–5".into());
+            }
+        }
+        "amount" if kind == "income" => {
+            let ok = value.as_f64().map(|n| n >= 0.0).unwrap_or(false);
+            if !ok {
+                return Some("`amount` must be a number, 0 or more (use a separate entry for a refund you paid back)".into());
+            }
+        }
+        "price" => {
+            if !value.is_number() {
+                return Some("`price` must be a number".into());
+            }
+        }
+        "tags" | "depends_on" | "projects" => {
+            if !value.is_array() {
+                return Some(format!("`{field}` must be a list"));
+            }
+        }
+        _ => {}
+    }
+    None
+}
+
+/// Machine-readable schema reference (served to the UI and to agents).
+pub fn reference() -> Value {
+    json!({
+        "schema_version": SCHEMA_VERSION,
+        "conventions": {
+            "dates": "YYYY-MM-DD",
+            "ids": "Stable, unique within the workspace. Never change an id; relationships use ids.",
+            "unknown_fields": "Preserved on every edit. You may add your own fields.",
+            "body": "Markdown after the frontmatter is free-form and never discarded."
+        },
+        "types": {
+            "project": {
+                "file": "Projects/<Name>/project.md",
+                "required": ["id", "type", "name"],
+                "fields": {
+                    "name": "display name",
+                    "status": PROJECT_STATUSES,
+                    "priority": {"values": PROJECT_PRIORITIES, "meaning": "P1 focus now (max 1), P2 next (max 2), P3 later, P4 parked"},
+                    "stage": PROJECT_STAGES,
+                    "progress": "integer 0–100, % toward the defined finish line",
+                    "remaining_effort": {"values": EFFORTS, "meaning": "S ≤1 week, M 1–4 weeks, L 1–3 months, XL >3 months"},
+                    "complexity": {"values": COMPLEXITIES, "meaning": "difficulty/uncertainty of the REMAINING work"},
+                    "value": "1–5, how much finishing matters to the owner (owner sets; agents only suggest)",
+                    "category": "free text: game, tool, plugin, app, website, …",
+                    "engine": "free text: Godot, Unity, Unreal, none, …",
+                    "finish_line": "one sentence: what done means",
+                    "next_milestone": "short text",
+                    "next_action": "the single most useful next concrete step",
+                    "blockers": "short text",
+                    "revenue_path": "how the project earns money",
+                    "repositories": "list of absolute local paths (owner-managed; read-only for agents)",
+                    "created": "date", "target_date": "date", "last_reviewed": "date", "tags": "list"
+                },
+                "computed": {
+                    "finish_score": "value × (progress/100 + 0.2) / (effort_weeks × complexity_factor); effort S1 M3 L8 XL16 unknown16; complexity low0.8 medium1 high1.3 very-high1.6 unknown1.6"
+                }
+            },
+            "task": {
+                "file": "Projects/<Name>/Tasks/<Title>.md or Tasks/Global/<Title>.md",
+                "required": ["id", "type", "title", "status"],
+                "fields": {
+                    "title": "text", "project": "project id or empty for global tasks",
+                    "status": TASK_STATUSES, "priority": TASK_PRIORITIES,
+                    "created": "date", "updated": "date", "due": "date", "tags": "list",
+                    "completed": "date the task was closed; set automatically when status becomes done, removed when it is reopened",
+                    "estimate": "free text, e.g. 2h, 3d", "depends_on": "list of task ids",
+                    "order": "number, sort order inside a status column",
+                    "refs": "list of related branches, commits, issues, PRs or file paths"
+                }
+            },
+            "subscription": {
+                "file": "Subscriptions/<Name>.md",
+                "required": ["id", "type", "name", "price", "currency", "billing_period"],
+                "fields": {
+                    "name": "text", "provider": "text", "price": "number", "currency": "ISO code, e.g. USD",
+                    "billing_period": BILLING_PERIODS, "billing_interval_days": "number, only for custom",
+                    "next_payment": "date", "status": SUB_STATUSES, "category": "text",
+                    "projects": "list of project ids",
+                    "started": "date the subscription began; without it past spending cannot be computed",
+                    "cancelled_on": "date it ended (no payment on or after it); set automatically when status becomes cancelled",
+                    "pauses": "list of {from, to} paused periods (to missing = still paused); maintained automatically from status changes",
+                    "price_history": "list of {date, price, previous}; appended automatically when price changes"
+                }
+            },
+            "income": {
+                "file": "Income/YYYY-MM-DD <Title>.md",
+                "required": ["id", "type", "title", "amount", "currency", "received"],
+                "fields": {
+                    "title": "what it was, e.g. Salary, Client invoice",
+                    "amount": "number, money received", "currency": "ISO code, e.g. USD",
+                    "received": "date the money arrived",
+                    "category": "text, e.g. Salary, Freelance, Sales, Other",
+                    "payer": "who paid (optional)", "project": "project id it was earned by (optional)"
+                }
+            },
+            "milestone": {
+                "file": "Projects/<Name>/Milestones/<Title>.md",
+                "fields": {"title": "text", "project": "project id", "status": MILESTONE_STATUSES, "due": "date"}
+            },
+            "report": {
+                "file": "Projects/<Name>/Reports/YYYY-MM-DD <Title>.md or Reports/YYYY-MM-DD <Title>.md",
+                "fields": {
+                    "title": "text", "project": "project id (optional)", "kind": REPORT_KINDS,
+                    "created": "date", "author": "who wrote it, e.g. claude-code, codex, owner",
+                    "status": "optional; `archived` when the owner moved the report to the archive",
+                    "body_rules": "Separate sections for Confirmed findings (cite files read), Hypotheses, and Recommendations."
+                }
+            },
+            "doc": {"file": "Projects/<Name>/Documentation/**/*.md", "fields": {"title": "optional"}},
+            "note": {"file": "Notes/**/*.md", "fields": {}}
+        },
+        "workspace": {
+            "file": "workspace.md",
+            "fields": {
+                "name": "workspace name",
+                "base_currency": "currency used for totals, e.g. USD",
+                "exchange_rates": "map CURRENCY -> how many base_currency units one unit is worth, e.g. {EUR: 1.08}",
+                "wip_limits": "{P1: 1, P2: 2}"
+            }
+        }
+    })
+}

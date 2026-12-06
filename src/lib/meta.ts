@@ -1,0 +1,169 @@
+import type { RecordT } from "./api";
+
+export const TASK_STATUSES = ["backlog", "todo", "in_progress", "blocked", "review", "done", "archived"] as const;
+export const BOARD_STATUSES = ["backlog", "todo", "in_progress", "blocked", "review", "done"] as const;
+export const TASK_PRIORITIES = ["critical", "high", "medium", "low", "someday"] as const;
+export const PROJECT_STATUSES = ["idea", "active", "paused", "blocked", "done", "abandoned", "archived"] as const;
+export const PROJECT_PRIORITIES = ["P1", "P2", "P3", "P4"] as const;
+export const STAGES = ["concept", "prototype", "vertical-slice", "alpha", "beta", "release-candidate", "released"] as const;
+export const EFFORTS = ["S", "M", "L", "XL", "unknown"] as const;
+export const COMPLEXITIES = ["low", "medium", "high", "very-high", "unknown"] as const;
+export const SUB_STATUSES = ["active", "paused", "cancelled", "archived"] as const;
+export const BILLING = ["weekly", "monthly", "quarterly", "yearly", "custom"] as const;
+
+export const statusLabel: Record<string, string> = {
+  backlog: "Backlog",
+  todo: "To do",
+  in_progress: "In progress",
+  blocked: "Blocked",
+  review: "Review",
+  done: "Done",
+  archived: "Archived",
+  idea: "Idea",
+  active: "Active",
+  paused: "Paused",
+  abandoned: "Abandoned",
+  cancelled: "Cancelled",
+  planned: "Planned",
+  dropped: "Dropped",
+};
+
+export const statusColor: Record<string, string> = {
+  backlog: "var(--faint)",
+  todo: "var(--muted)",
+  in_progress: "var(--accent)",
+  blocked: "var(--p1)",
+  review: "var(--violet)",
+  done: "var(--ok)",
+  archived: "var(--faint)",
+  idea: "var(--violet)",
+  active: "var(--ok)",
+  paused: "var(--muted)",
+  abandoned: "var(--faint)",
+  cancelled: "var(--faint)",
+};
+
+export const priorityLabel: Record<string, string> = {
+  critical: "Critical",
+  high: "High",
+  medium: "Medium",
+  low: "Low",
+  someday: "Someday",
+};
+
+export const priorityColor: Record<string, string> = {
+  critical: "var(--p1)",
+  high: "var(--orange)",
+  medium: "var(--p3)",
+  low: "var(--muted)",
+  someday: "var(--faint)",
+  P1: "var(--p1)",
+  P2: "var(--accent)",
+  P3: "var(--p3)",
+  P4: "var(--p4)",
+};
+
+export const projectPriorityLabel: Record<string, string> = {
+  P1: "Focus now",
+  P2: "Next",
+  P3: "Later",
+  P4: "Parked",
+};
+
+export const effortLabel: Record<string, string> = {
+  S: "≤ 1 week",
+  M: "1–4 weeks",
+  L: "1–3 months",
+  XL: "3+ months",
+  unknown: "Unknown",
+};
+
+export const complexityColor: Record<string, string> = {
+  low: "var(--ok)",
+  medium: "var(--accent)",
+  high: "var(--orange)",
+  "very-high": "var(--p1)",
+  unknown: "var(--faint)",
+};
+
+export const str = (r: RecordT | undefined, k: string): string => {
+  const v = r?.fm[k];
+  return typeof v === "string" ? v : v == null ? "" : String(v);
+};
+export const num = (r: RecordT | undefined, k: string, d = 0): number => {
+  const v = r?.fm[k];
+  const n = typeof v === "number" ? v : Number(v);
+  return Number.isFinite(n) ? n : d;
+};
+export const list = (r: RecordT | undefined, k: string): string[] => {
+  const v = r?.fm[k];
+  return Array.isArray(v) ? v.map(String) : [];
+};
+export const title = (r: RecordT) => str(r, "title") || str(r, "name") || r.path.split("/").pop()!.replace(/\.md$/i, "");
+
+export const isOpenTask = (t: RecordT) => !["done", "archived"].includes(str(t, "status"));
+
+/** UI locale: the interface is English, so dates and money use one consistent locale. */
+export const LOCALE = "en-US";
+
+export const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
+
+export function today(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+export function daysBetween(a: string, b: string): number {
+  return Math.round((Date.parse(b) - Date.parse(a)) / 86_400_000);
+}
+
+export function isOverdue(t: RecordT): boolean {
+  const due = str(t, "due");
+  return !!due && isOpenTask(t) && due.slice(0, 10) < today();
+}
+
+export function relDay(date: string): string {
+  if (!date) return "";
+  const d = daysBetween(today(), date.slice(0, 10));
+  if (d === 0) return "today";
+  if (d === 1) return "tomorrow";
+  if (d === -1) return "yesterday";
+  if (d < 0) return `${-d} days ago`;
+  if (d < 14) return `in ${d} days`;
+  return new Date(date).toLocaleDateString(LOCALE, { month: "short", day: "numeric" });
+}
+
+export function shortDate(date: string): string {
+  if (!date) return "";
+  return new Date(date).toLocaleDateString(LOCALE, { month: "short", day: "numeric", year: date.slice(0, 4) === today().slice(0, 4) ? undefined : "numeric" });
+}
+
+export function money(amount: number, currency: string): string {
+  try {
+    return new Intl.NumberFormat(LOCALE, { style: "currency", currency, maximumFractionDigits: amount % 1 === 0 ? 0 : 2 }).format(amount);
+  } catch {
+    return `${amount.toFixed(2)} ${currency}`;
+  }
+}
+
+export function projectRepos(p: RecordT): string[] {
+  return (p.computed.repositories as string[] | undefined) ?? [];
+}
+
+export function normRepo(p: string): string {
+  return p.trim().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+}
+
+export function sortProjects(ps: RecordT[]): RecordT[] {
+  return [...ps].sort((a, b) => {
+    const pa = str(a, "priority") || "P9";
+    const pb = str(b, "priority") || "P9";
+    if (pa !== pb) return pa.localeCompare(pb);
+    return ((b.computed.finish_score as number) ?? 0) - ((a.computed.finish_score as number) ?? 0);
+  });
+}
+
+export function taskRank(t: RecordT): number {
+  const i = TASK_PRIORITIES.indexOf(str(t, "priority") as (typeof TASK_PRIORITIES)[number]);
+  return i < 0 ? 9 : i;
+}

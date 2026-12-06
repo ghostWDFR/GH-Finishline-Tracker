@@ -1,0 +1,219 @@
+import { invoke } from "@tauri-apps/api/core";
+
+export type Fields = Record<string, unknown>;
+
+export interface RecordT {
+  id: string;
+  type: "project" | "task" | "subscription" | "milestone" | "report" | "doc" | "note" | string;
+  path: string;
+  fm: Fields;
+  body: string;
+  hash: string;
+  mtime: number;
+  project: string | null;
+  computed: Fields;
+  issues: string[];
+}
+
+export interface Snapshot {
+  root: string;
+  name: string;
+  config: Fields;
+  records: RecordT[];
+  issues: string[];
+  scanned_at: string;
+}
+
+export interface Settings {
+  workspace: string | null;
+  recent_workspaces: string[];
+  mcp_port: number;
+  mcp_enabled: boolean;
+  /** Theme id, see `lib/themes.ts`. */
+  theme: string;
+  editor_command: string;
+  approved_repos: string[];
+  anonymous_mode: boolean;
+  anonymous_projects: string[];
+  tasks_view: "board" | "list" | "calendar";
+  spending_chart: "bars" | "line";
+}
+
+export interface McpInfo {
+  enabled: boolean;
+  running: boolean;
+  port: number;
+  url: string;
+  error: string | null;
+  exe: string;
+}
+
+export interface AppInfo {
+  settings: Settings;
+  data_dir: string;
+  workspace_open: boolean;
+  mcp: McpInfo;
+  version: string;
+}
+
+export interface Activity {
+  time: string;
+  tool: string;
+  ok: boolean;
+  write: boolean;
+  summary: string;
+  transport: string;
+  client: string | null;
+}
+
+export interface Commit {
+  hash: string;
+  short: string;
+  date: string;
+  author: string;
+  subject: string;
+}
+
+export interface RepoStatus {
+  exists: boolean;
+  is_repo: boolean;
+  branch?: string;
+  upstream?: string | null;
+  ahead?: number;
+  behind?: number;
+  changes?: { code: string; path: string }[];
+  conflicts?: number;
+  last_commit?: Commit | null;
+  last_commit_date?: string | null;
+  last_activity?: string | null;
+  commits_30d?: number;
+  commits_total?: number;
+  first_commit_date?: string | null;
+  remote?: string | null;
+}
+
+export interface RemoteCheck {
+  state: "in_sync" | "ahead" | "behind" | "diverged" | "remote_has_new_commits" | "no_remote_branch";
+  remote: string;
+  branch: string;
+  ahead?: number | null;
+  behind?: number | null;
+  checked_at?: string;
+}
+
+export interface SubSummary {
+  base_currency: string;
+  /** Currency the combined total is shown in (the base currency unless the owner chose another). */
+  display_currency: string;
+  rated_currencies: string[];
+  active_count: number;
+  by_currency: { currency: string; monthly: number; yearly: number; count: number }[];
+  by_category: { category: string; amounts: { currency: string; monthly: number }[] }[];
+  total: { monthly: number; yearly: number; currency: string } | null;
+  missing_rates: string[];
+  upcoming: { id: string; name: string; date: string; days: number; price: number; currency: string }[];
+}
+
+/** What was paid for subscriptions in a period. `planned` = payments dated after today. */
+export interface SubSpending {
+  from: string;
+  to: string;
+  today: string;
+  base_currency: string;
+  display_currency: string;
+  by_currency: { currency: string; spent: number; planned: number; payments: number }[];
+  total: { spent: number; planned: number; currency: string } | null;
+  missing_rates: string[];
+  by_subscription: {
+    id: string;
+    name: string;
+    currency: string;
+    category: string;
+    spent: number;
+    planned: number;
+    payments: number;
+    first: string | null;
+    last: string | null;
+    started: string | null;
+    start_estimated: boolean;
+    cancelled_on: string | null;
+  }[];
+  by_category: { category: string; amounts: { currency: string; spent: number; planned: number }[]; total: { spent: number; planned: number; currency: string } | null }[];
+  by_month: { month: string; amounts: { currency: string; spent: number; planned: number }[]; total: { spent: number; planned: number; currency: string } | null }[];
+  unknown_start: { id: string; name: string; status: string }[];
+}
+
+type MoneyPart = { currency: string; amount: number; entries: number };
+type MoneyTotal = { amount: number; currency: string } | null;
+
+/** Money received in a period, each entry converted at the rate of the day it arrived. */
+export interface IncomeSummary {
+  from: string;
+  to: string;
+  base_currency: string;
+  display_currency: string;
+  entries: number;
+  by_currency: MoneyPart[];
+  total: MoneyTotal;
+  missing_rates: string[];
+  by_category: { category: string; amounts: MoneyPart[]; total: MoneyTotal; entries: number }[];
+  by_source: { source: string; amounts: MoneyPart[]; total: MoneyTotal; entries: number }[];
+  by_month: { month: string; amounts: MoneyPart[]; total: MoneyTotal; entries: number }[];
+  undated: { id: string; title: string }[];
+}
+
+export interface SearchHit {
+  id: string;
+  type: string;
+  title: string;
+  path: string;
+  project: string | null;
+  snippet: string;
+}
+
+export const api = {
+  appInfo: () => invoke<AppInfo>("app_info"),
+  inspectFolder: (path: string) =>
+    invoke<{ exists: boolean; is_workspace: boolean; empty: boolean; looks_like_obsidian_tracker: boolean }>("inspect_folder", { path }),
+  openWorkspace: (path: string, create: boolean, name?: string) => invoke<Snapshot>("open_workspace", { path, create, name }),
+  closeWorkspace: () => invoke<void>("close_workspace"),
+  snapshot: () => invoke<Snapshot>("snapshot"),
+  schema: () => invoke<Fields>("get_schema"),
+  create: (kind: string, fields: Fields, body?: string) => invoke<RecordT>("create_record", { kind, fields, body }),
+  update: (id: string, changes: Fields, opts?: { body?: string; baseHash?: string }) =>
+    invoke<RecordT>("update_record", { id, changes, body: opts?.body, baseHash: opts?.baseHash }),
+  moveTask: (id: string, project: string | null) => invoke<RecordT>("move_task", { id, project }),
+  remove: (id: string) => invoke<string>("delete_record", { id }),
+  repair: () => invoke<string[]>("repair_workspace"),
+  updateConfig: (changes: Fields) => invoke<void>("update_workspace_config", { changes }),
+  search: (query: string) => invoke<SearchHit[]>("search", { query }),
+  subSummary: () => invoke<SubSummary>("subscription_summary"),
+  /** Spending between two dates (`YYYY-MM-DD`, inclusive). */
+  subSpending: (from: string, to: string) => invoke<SubSpending>("subscription_spending", { from, to }),
+  /** Income between two dates (`YYYY-MM-DD`, inclusive). */
+  incomeSummary: (from: string, to: string) => invoke<IncomeSummary>("income_summary", { from, to }),
+  repoStatus: (path: string) => invoke<RepoStatus>("repo_status", { path }),
+  repoRemoteCheck: (path: string) => invoke<RemoteCheck>("repo_remote_check", { path }),
+  /** Commits per day (`YYYY-MM-DD` → count) since a date. Read-only. */
+  repoActivity: (path: string, since: string) => invoke<Record<string, number>>("repo_activity", { path, since }),
+  repoCommits: (path: string, limit = 30) => invoke<Commit[]>("repo_commits", { path, limit }),
+  repoDocs: (path: string) => invoke<string[]>("repo_docs", { path }),
+  repoReadDoc: (path: string, rel: string) => invoke<string>("repo_read_doc", { path, rel }),
+  setRepoAccess: (path: string, allowed: boolean) => invoke<string[]>("set_repo_access", { path, allowed }),
+  pathInfo: (path: string) => invoke<{ exists: boolean; is_repo: boolean }>("path_info", { path }),
+  wsGit: (action: string, extra?: { message?: string; url?: string }) => invoke<unknown>("ws_git", { action, ...extra }),
+  mcpActivity: () => invoke<Activity[]>("mcp_activity"),
+  mcpConfigure: (enabled: boolean, port: number) => invoke<McpInfo>("mcp_configure", { enabled, port }),
+  savePreferences: (p: { theme?: string; editorCommand?: string; tasksView?: string; spendingChart?: string }) => invoke<void>("save_preferences", p),
+  openInEditor: (path: string) => invoke<void>("open_in_editor", { path }),
+  openTerminal: (path: string) => invoke<void>("open_terminal", { path }),
+  setAnonymous: (p: { enabled?: boolean; project?: string; hidden?: boolean }) => invoke<Settings>("set_anonymous", p),
+  importObsidian: (source: string, shareRepos: boolean) =>
+    invoke<{ projects: string[]; reports: string[]; skipped: string[]; repositories: string[] }>("import_obsidian", { source, shareRepos }),
+};
+
+export function errorText(e: unknown): string {
+  if (typeof e === "string") return e;
+  if (e instanceof Error) return e.message;
+  return JSON.stringify(e);
+}

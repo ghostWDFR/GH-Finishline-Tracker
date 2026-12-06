@@ -1,0 +1,197 @@
+import { useMemo } from "react";
+import { create } from "zustand";
+import { listen } from "@tauri-apps/api/event";
+import { applyTheme } from "./themes";
+import { api, errorText, type Activity, type AppInfo, type Fields, type RecordT, type Snapshot } from "./api";
+
+export type View =
+  | "dashboard"
+  | "tasks"
+  | "projects"
+  | "project"
+  | "repositories"
+  | "subscriptions"
+  | "income"
+  | "docs"
+  | "reports"
+  | "agents"
+  | "settings";
+
+export interface Route {
+  view: View;
+  id?: string;
+}
+
+export interface Toast {
+  id: number;
+  kind: "ok" | "error" | "info";
+  text: string;
+}
+
+interface State {
+  info: AppInfo | null;
+  snap: Snapshot | null;
+  booted: boolean;
+  route: Route;
+  toasts: Toast[];
+  paletteOpen: boolean;
+  quickTask: { open: boolean; project?: string | null; status?: string };
+  editing: string | null; // record id open in the side panel
+  activity: Activity[];
+  lastExternal: number; // timestamp of the last external change (for the status pulse)
+
+  boot: () => Promise<void>;
+  reload: () => Promise<void>;
+  refreshInfo: () => Promise<void>;
+  go: (route: Route) => void;
+  toast: (text: string, kind?: Toast["kind"]) => void;
+  setPalette: (open: boolean) => void;
+  openQuickTask: (opts?: { project?: string | null; status?: string }) => void;
+  closeQuickTask: () => void;
+  edit: (id: string | null) => void;
+  setTheme: (t: string) => void;
+  setAnonymous: (p: { enabled?: boolean; project?: string; hidden?: boolean }) => Promise<void>;
+
+  /** Optimistic frontmatter update; rolls back on error. */
+  patch: (id: string, changes: Fields, body?: string) => Promise<RecordT | null>;
+  createRecord: (kind: string, fields: Fields, body?: string) => Promise<RecordT | null>;
+}
+
+let toastId = 1;
+let listening = false;
+
+export const useStore = create<State>((set, get) => ({
+  info: null,
+  snap: null,
+  booted: false,
+  route: { view: "dashboard" },
+  toasts: [],
+  paletteOpen: false,
+  quickTask: { open: false },
+  editing: null,
+  activity: [],
+  lastExternal: 0,
+
+  boot: async () => {
+    const info = await api.appInfo();
+    applyTheme(info.settings.theme);
+    set({ info });
+    if (info.workspace_open) {
+      try {
+        set({ snap: await api.snapshot() });
+      } catch (e) {
+        get().toast(errorText(e), "error");
+      }
+    }
+    try {
+      set({ activity: await api.mcpActivity() });
+    } catch {
+      /* ignore */
+    }
+    set({ booted: true });
+    if (!listening) {
+      listening = true;
+      let timer: number | undefined;
+      await listen<{ paths: string[]; source: string }>("workspace://changed", (ev) => {
+        if (ev.payload.source !== "ui") set({ lastExternal: Date.now() });
+        window.clearTimeout(timer);
+        timer = window.setTimeout(() => get().reload(), 120);
+      });
+      await listen<Activity>("mcp://activity", (ev) => {
+        set((s) => ({ activity: [ev.payload, ...s.activity].slice(0, 300) }));
+      });
+    }
+  },
+
+  reload: async () => {
+    if (!get().info?.workspace_open && !get().snap) return;
+    try {
+      set({ snap: await api.snapshot() });
+    } catch (e) {
+      get().toast(errorText(e), "error");
+    }
+  },
+
+  refreshInfo: async () => set({ info: await api.appInfo() }),
+
+  go: (route) => set({ route, editing: route.view === "tasks" ? get().editing : null }),
+
+  toast: (text, kind = "info") => {
+    const id = toastId++;
+    set((s) => ({ toasts: [...s.toasts, { id, kind, text }] }));
+    window.setTimeout(() => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })), kind === "error" ? 7000 : 3200);
+  },
+
+  setPalette: (open) => set({ paletteOpen: open }),
+  openQuickTask: (opts) => set({ quickTask: { open: true, ...opts } }),
+  closeQuickTask: () => set({ quickTask: { open: false } }),
+  edit: (id) => set({ editing: id }),
+
+  setTheme: (t) => {
+    applyTheme(t);
+    const info = get().info;
+    if (info) set({ info: { ...info, settings: { ...info.settings, theme: t } } });
+    api.savePreferences({ theme: t }).catch(() => undefined);
+  },
+
+  setAnonymous: async (p) => {
+    try {
+      const settings = await api.setAnonymous(p);
+      const info = get().info;
+      if (info) set({ info: { ...info, settings } });
+    } catch (e) {
+      get().toast(errorText(e), "error");
+    }
+  },
+
+  patch: async (id, changes, body) => {
+    const before = get().snap;
+    if (before) {
+      set({
+        snap: {
+          ...before,
+          records: before.records.map((r) => {
+            if (r.id !== id) return r;
+            const fm = { ...r.fm };
+            for (const [k, v] of Object.entries(changes)) {
+              if (v === null) delete fm[k];
+              else fm[k] = v;
+            }
+            return { ...r, fm, body: body ?? r.body };
+          }),
+        },
+      });
+    }
+    try {
+      const rec = await api.update(id, changes, { body });
+      await get().reload();
+      return rec;
+    } catch (e) {
+      if (before) set({ snap: before });
+      get().toast(errorText(e), "error");
+      return null;
+    }
+  },
+
+  createRecord: async (kind, fields, body) => {
+    try {
+      const rec = await api.create(kind, fields, body);
+      await get().reload();
+      return rec;
+    } catch (e) {
+      get().toast(errorText(e), "error");
+      return null;
+    }
+  },
+}));
+
+/** Convenience selectors. */
+export function useRecords(kind?: string): RecordT[] {
+  const all = useStore((s) => s.snap?.records ?? EMPTY);
+  return useMemo(() => (kind ? all.filter((r) => r.type === kind) : all), [all, kind]);
+}
+const EMPTY: RecordT[] = [];
+
+export function useRecord(id: string | null | undefined): RecordT | undefined {
+  return useStore((s) => (id ? s.snap?.records.find((r) => r.id === id) : undefined));
+}
