@@ -4,6 +4,7 @@ version = "1.0.0"
 description = "Filesystem-first developer workspace"
 authors = ["ghostWDFR"]
 homepage = "https://github.com/ghostWDFR"
+repository = "https://github.com/ghostWDFR/GH-Finishline-Tracker"
 license-file = "../LICENSE"
 edition = "2021"
 default-run = "finishline"

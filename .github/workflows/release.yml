@@ -190,7 +190,7 @@ jobs:
           {
             echo "## Download"
             echo
-            echo "- **Windows 10 / 11:** \`GH-Finishline-Tracker-v$VERSION-windows-x64.zip\`. Unpack it and run the exe; there is no installer."
+            echo "- **Windows 10 / 11:** \`GH-Finishline-Tracker-v$VERSION-windows-x64.zip\`. Unpack it and run the program; there is nothing to install."
             if [ "$LINUX_RESULT" = "success" ]; then
               echo "- **Linux x64 (experimental):** \`GH-Finishline-Tracker-v$VERSION-linux-x64.tar.gz\`. Needs WebKitGTK 4.1; see README.txt inside."
             fi

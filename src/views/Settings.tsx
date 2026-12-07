@@ -136,6 +136,7 @@ export function SettingsView() {
 
 const AUTHOR = "ghostWDFR";
 const AUTHOR_URL = "https://github.com/ghostWDFR";
+const REPO_URL = "https://github.com/ghostWDFR/GH-Finishline-Tracker";
 
 function About({ version }: { version?: string }) {
   return (
@@ -147,7 +148,14 @@ function About({ version }: { version?: string }) {
           <button className="text-accent hover:underline" title={AUTHOR_URL} onClick={() => openUrl(AUTHOR_URL).catch(() => undefined)}>
             {AUTHOR}
           </button>
-          . Opens GitHub in your browser.
+          .
+        </p>
+        <p>
+          New versions and source code:{" "}
+          <button className="text-accent hover:underline" title={REPO_URL} onClick={() => openUrl(REPO_URL).catch(() => undefined)}>
+            {REPO_URL.replace("https://", "")}
+          </button>
+          . Links open in your browser.
         </p>
         <p className="text-xs text-faint">© 2026 {AUTHOR}. All rights reserved.</p>
       </div>
