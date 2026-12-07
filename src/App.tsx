@@ -17,6 +17,7 @@ import { Docs } from "./views/Docs";
 import { Reports } from "./views/Reports";
 import { Agents } from "./views/Agents";
 import { SettingsView } from "./views/Settings";
+import { Support } from "./views/Support";
 import { Welcome } from "./views/Welcome";
 
 export default function App() {
@@ -150,6 +151,8 @@ function Screen({ route }: { route: Route }) {
       return <Reports initialId={route.id} />;
     case "agents":
       return <Agents />;
+    case "support":
+      return <Support />;
     case "settings":
       return <SettingsView />;
   }

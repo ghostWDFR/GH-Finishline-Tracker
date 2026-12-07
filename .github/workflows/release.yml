@@ -92,6 +92,7 @@ jobs:
           Copy-Item "src-tauri/target/release/GH Finishline Tracker.exe" "out/$dir/"
           (Get-Content packaging/README-windows.txt -Raw).Replace('{version}', $env:VERSION) | Set-Content "out/$dir/README.txt" -NoNewline
           Copy-Item LICENSE "out/$dir/LICENSE.txt"
+          Copy-Item third-party-licenses "out/$dir/third-party-licenses" -Recurse
           Push-Location out
           7z a -tzip -mx=9 "../GH-Finishline-Tracker-v$env:VERSION-windows-x64.zip" "$dir"
           Pop-Location
@@ -149,6 +150,7 @@ jobs:
           chmod +x "out/$dir/gh-finishline-tracker"
           sed "s/{version}/$VERSION/g" packaging/README-linux.txt > "out/$dir/README.txt"
           cp LICENSE "out/$dir/LICENSE.txt"
+          cp -r third-party-licenses "out/$dir/third-party-licenses"
           tar -C out -czf "GH-Finishline-Tracker-v$VERSION-linux-x64.tar.gz" "$dir"
 
       - uses: actions/upload-artifact@v4

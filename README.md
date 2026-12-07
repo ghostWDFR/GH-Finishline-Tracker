@@ -222,6 +222,10 @@ The source code is published so that you can check what the app does. It is sour
 not open source: you may read the code, build it for your own use and use the official releases,
 but you may not redistribute it, modify it or reuse it in other projects. See [LICENSE](LICENSE).
 
+The program is provided as is, without warranty. It includes components by other authors, each
+under its own license: see [third-party-licenses](third-party-licenses/README.md), or
+Settings → About → Licenses in the program.
+
 <div align="center">
 <sub>Made by <a href="https://github.com/ghostWDFR">ghostWDFR</a></sub>
 </div>

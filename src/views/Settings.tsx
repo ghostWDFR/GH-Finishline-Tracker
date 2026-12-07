@@ -6,6 +6,8 @@ import { THEMES, findTheme, themeAttrs } from "../lib/themes";
 import { useRecords } from "../lib/store";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { Licenses } from "../components/Licenses";
+import { AUTHOR, AUTHOR_URL, REPO_URL } from "../lib/links";
 import { FolderOpen, GitBranch, Import, Wrench } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, errorText, type Commit, type RepoStatus } from "../lib/api";
@@ -134,11 +136,9 @@ export function SettingsView() {
   );
 }
 
-const AUTHOR = "ghostWDFR";
-const AUTHOR_URL = "https://github.com/ghostWDFR";
-const REPO_URL = "https://github.com/ghostWDFR/GH-Finishline-Tracker";
 
 function About({ version }: { version?: string }) {
+  const [licenses, setLicenses] = useState(false);
   return (
     <Panel title="About">
       <div className="space-y-1.5 px-5 pb-5 text-sm text-muted">
@@ -157,8 +157,16 @@ function About({ version }: { version?: string }) {
           </button>
           . Links open in your browser.
         </p>
+        <p>
+          The program is provided as is, without warranty of any kind, as far as the law allows. Keep backups of your workspace.{" "}
+          <button className="text-accent hover:underline" onClick={() => setLicenses(true)}>
+            Licenses
+          </button>{" "}
+          shows the full terms and the licenses of the components the program includes.
+        </p>
         <p className="text-xs text-faint">© 2026 {AUTHOR}. All rights reserved.</p>
       </div>
+      <Licenses open={licenses} onClose={() => setLicenses(false)} version={version} />
     </Panel>
   );
 }

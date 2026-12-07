@@ -30,4 +30,8 @@ Connect an AI agent (Claude Code, Codex, any MCP client):
 Agents can edit workspace records. Your project repositories are readable
 only when you switch on "Agents: read-only" for them, and they are never modified.
 
+The program is provided as is, without warranty; see LICENSE.txt for the terms.
+It includes components by other authors: their licenses are in the
+"third-party-licenses" folder and in the program under Settings, About, Licenses.
+
 License: see LICENSE.txt. Source code: https://github.com/ghostWDFR/GH-Finishline-Tracker

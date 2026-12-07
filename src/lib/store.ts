@@ -16,6 +16,7 @@ export type View =
   | "docs"
   | "reports"
   | "agents"
+  | "support"
   | "settings";
 
 export interface Route {

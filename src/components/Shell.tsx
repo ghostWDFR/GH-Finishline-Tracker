@@ -9,6 +9,7 @@ import {
   Receipt,
   FileText,
   FolderKanban,
+  Heart,
   GitBranch,
   LayoutDashboard,
   ListTodo,
@@ -317,7 +318,16 @@ export function Sidebar() {
         {live.length === 0 && <p className="px-3 py-2 text-xs text-faint">Active projects appear here.</p>}
       </div>
 
-      <div className="border-t border-line-soft p-2">
+      <div className="flex flex-col gap-px border-t border-line-soft p-2">
+        <button
+          onClick={() => go({ view: "support" })}
+          className={clsx(
+            "group flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-sm",
+            route.view === "support" ? "bg-raised text-text" : "text-muted hover:bg-hover/60 hover:text-text",
+          )}
+        >
+          <Heart size={16} className={clsx("transition-colors", route.view === "support" ? "text-p1" : "group-hover:text-p1")} /> Support the project
+        </button>
         <button
           onClick={() => go({ view: "settings" })}
           className={clsx(
