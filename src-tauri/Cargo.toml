@@ -1,6 +1,6 @@
 [package]
 name = "finishline"
-version = "0.1.0"
+version = "1.0.0"
 description = "Filesystem-first developer workspace"
 authors = ["ghostWDFR"]
 homepage = "https://github.com/ghostWDFR"
