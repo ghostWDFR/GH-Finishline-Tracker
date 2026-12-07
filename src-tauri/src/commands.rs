@@ -265,26 +265,78 @@ pub fn save_preferences(state: S, theme: Option<String>, editor_command: Option<
 #[tauri::command]
 pub fn open_in_editor(state: S, path: String) -> R<()> {
     let editor = state.settings.read().editor_command.clone();
-    spawn_detached("cmd", &["/C", &editor, &path])
+    let (program, args) = editor_invocation(&editor, &path, cfg!(windows));
+    spawn_detached(&program, &args, None).map_err(|e| format!("{e}. Check the editor command in Settings."))
 }
 
 #[tauri::command]
 pub fn open_terminal(path: String) -> R<()> {
-    if spawn_detached("wt", &["-d", &path]).is_ok() {
-        return Ok(());
+    let os = std::env::consts::OS;
+    let preferred = std::env::var("TERMINAL").ok();
+    // Outside Windows the terminal is started inside the folder, which every terminal honours.
+    let cwd = if os == "windows" { None } else { Some(path.as_str()) };
+    for (program, args) in terminal_candidates(&path, os, preferred.as_deref()) {
+        if spawn_detached(&program, &args, cwd).is_ok() {
+            return Ok(());
+        }
     }
-    spawn_detached("cmd", &["/C", "start", "", "/D", &path, "cmd"])
+    Err("No terminal program was found. Set the TERMINAL environment variable to your terminal's command.".into())
 }
 
-fn spawn_detached(cmd: &str, args: &[&str]) -> R<()> {
+/// Program and arguments that open `path` in the editor from Settings.
+fn editor_invocation(editor: &str, path: &str, windows: bool) -> (String, Vec<String>) {
+    if windows {
+        // Through cmd, so that .cmd shims such as `code` are found.
+        return ("cmd".into(), vec!["/C".into(), editor.into(), path.into()]);
+    }
+    // The command may carry its own options, e.g. `code -n`.
+    let mut parts = editor.split_whitespace().map(str::to_string);
+    let program = parts.next().unwrap_or_else(|| "xdg-open".into());
+    let mut args: Vec<String> = parts.collect();
+    args.push(path.into());
+    (program, args)
+}
+
+/// Terminal programs to try, in order. `os` is `std::env::consts::OS`; `preferred` is the
+/// user's own choice (the TERMINAL environment variable) and is tried first outside Windows.
+fn terminal_candidates(path: &str, os: &str, preferred: Option<&str>) -> Vec<(String, Vec<String>)> {
+    let one = |program: &str, args: &[&str]| (program.to_string(), args.iter().map(|a| a.to_string()).collect::<Vec<_>>());
+    match os {
+        "windows" => vec![one("wt", &["-d", path]), one("cmd", &["/C", "start", "", "/D", path, "cmd"])],
+        "macos" => vec![one("open", &["-a", "Terminal", path])],
+        _ => {
+            let mut list = Vec::new();
+            if let Some(p) = preferred.map(str::trim).filter(|p| !p.is_empty()) {
+                let mut parts = p.split_whitespace();
+                if let Some(program) = parts.next() {
+                    list.push(one(program, &parts.collect::<Vec<_>>()));
+                }
+            }
+            for program in ["x-terminal-emulator", "gnome-terminal", "konsole", "xfce4-terminal", "kitty", "alacritty", "wezterm", "foot", "xterm"] {
+                list.push(one(program, &[]));
+            }
+            list
+        }
+    }
+}
+
+fn spawn_detached(cmd: &str, args: &[String], cwd: Option<&str>) -> R<()> {
     let mut c = std::process::Command::new(cmd);
     c.args(args);
+    if let Some(dir) = cwd {
+        c.current_dir(dir);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         c.creation_flags(0x0800_0000);
     }
-    c.spawn().map(|_| ()).map_err(|e| format!("could not start `{cmd}`: {e}"))
+    let mut child = c.spawn().map_err(|e| format!("could not start `{cmd}`: {e}"))?;
+    // Collect the exit status in the background, so a finished child does not linger.
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
 }
 
 #[tauri::command]
@@ -322,4 +374,40 @@ pub fn set_anonymous(state: S, enabled: Option<bool>, project: Option<String>, h
     }
     state.save_settings().map_err(err)?;
     Ok(state.settings.read().clone())
+}
+
+#[cfg(test)]
+mod launch_tests {
+    use super::{editor_invocation, terminal_candidates};
+
+    #[test]
+    fn editor_goes_through_cmd_on_windows() {
+        let (program, args) = editor_invocation("code", "C:/w/a.md", true);
+        assert_eq!(program, "cmd");
+        assert_eq!(args, ["/C", "code", "C:/w/a.md"]);
+    }
+
+    #[test]
+    fn editor_runs_directly_elsewhere_and_keeps_its_options() {
+        let (program, args) = editor_invocation("code -n", "/w/my file.md", false);
+        assert_eq!(program, "code");
+        assert_eq!(args, ["-n", "/w/my file.md"]);
+        let (fallback, args) = editor_invocation("  ", "/w/a.md", false);
+        assert_eq!(fallback, "xdg-open");
+        assert_eq!(args, ["/w/a.md"]);
+    }
+
+    #[test]
+    fn terminals_per_system() {
+        let win = terminal_candidates("C:/w", "windows", Some("ignored"));
+        assert_eq!(win[0].0, "wt");
+        assert_eq!(win[1].0, "cmd");
+        let mac = terminal_candidates("/w", "macos", None);
+        assert_eq!(mac, [("open".to_string(), vec!["-a".to_string(), "Terminal".to_string(), "/w".to_string()])]);
+        let linux = terminal_candidates("/w", "linux", Some("kitty --single-instance"));
+        assert_eq!(linux[0], ("kitty".to_string(), vec!["--single-instance".to_string()]));
+        assert_eq!(linux[1].0, "x-terminal-emulator");
+        assert_eq!(linux.last().unwrap().0, "xterm");
+        assert_eq!(terminal_candidates("/w", "linux", Some(" "))[0].0, "x-terminal-emulator");
+    }
 }

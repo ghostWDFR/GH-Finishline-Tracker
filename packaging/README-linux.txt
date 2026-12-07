@@ -19,8 +19,8 @@ No installer, no account, works offline.
   "webkit2gtk4.1" on Fedora) and Git (optional: needed for repository history
   and workspace sync).
 
-Known limits on Linux:
-- "Open in editor" and "Open terminal" do not work yet.
+"Open terminal" starts the first terminal it finds. To choose one, set the
+TERMINAL environment variable to its command.
 
 Connect an AI agent (Claude Code, Codex, any MCP client):
   open "Agents" in the app and copy the address http://127.0.0.1:7419/mcp
