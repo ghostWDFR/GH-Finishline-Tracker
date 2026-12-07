@@ -1,45 +1,119 @@
+<div align="center">
+
+<img src="src-tauri/icons/128x128.png" width="88" alt="">
+
 # GH Finishline Tracker
 
-A local-first desktop workspace for developers who juggle several projects. It keeps projects,
-tasks, subscriptions, income, docs and reports as plain Markdown files with YAML frontmatter and
-helps you decide which project to push over the finish line.
+**See which project is closest to done, and push it over the finish line.**
 
-AI agents (Claude Code, Codex, any MCP client) connect over a local MCP server. They can edit
-workspace records and read your project repositories, but only the ones you share, and only
-read-only.
+A local-first desktop workspace for developers who juggle several projects.<br>
+Projects, tasks, subscriptions, income, docs and reports are plain Markdown files on your disk.<br>
+AI agents work with them through a local MCP server.
+
+[Download](https://github.com/ghostWDFR/GH-Finishline-Tracker/releases) ·
+[Features](#features) ·
+[Connect an agent](#connect-an-ai-agent) ·
+[Build from source](#build-from-source)
+
+<br>
+
+<img src="assets/dashboard.gif" width="900" alt="Dashboard with a lane for every project and its distance to the finish line">
+
+</div>
+
+<br>
+
+## Why
+
+Starting projects is easy. Finishing them is not. GH Finishline Tracker gives every project a
+**finish line** (one sentence that says what "done" means) and a **finish score** that weighs
+value, progress, remaining effort and complexity. Projects are ranked by priority and then by
+that score, so the answer to "what should I work on today?" is on the first screen.
+
+- **Windows desktop app**, built with Tauri 2, React and Rust.
+- **No account, no cloud, no telemetry.** It works fully offline.
+- **Portable.** One exe and a settings folder next to it. Nothing is installed.
 
 ## Features
 
-- **Dashboard** with a finish score for every project, so you can see what is closest to done.
-- **Tasks** as a board, a list or a calendar, with drag and drop.
-- **Projects and repositories:** link local Git repositories to a project and see their history.
-- **Subscriptions and income:** recurring costs and earnings per project. Currencies are never
-  mixed without exchange rates.
-- **Docs and reports** written in Markdown inside the workspace.
-- **Command palette** for quick navigation and actions.
-- **MCP server and CLI:** the same tools for AI agents and for scripts.
+### Tasks as a board, a list or a calendar
 
-## How it stores data
+Drag cards between columns, filter by project or priority, and switch views at any time. Every
+card is a Markdown file, and each change is written to disk at once.
 
-- **Your files are the source of truth.** A workspace is a folder of Markdown files. There is no
-  database, no account and no cloud. You can edit the files in any editor or sync them with Git.
-- **Your edits are preserved.** The app changes frontmatter key by key, so unknown fields,
-  comments and the Markdown body stay as you wrote them.
-- **Portable.** One exe plus a `gh-finishline-data` folder with settings next to it. Nothing is
-  written to AppData, and no WebView cache is kept between runs.
-- **Offline.** The only network calls are Git remotes that you trigger yourself. No telemetry.
+<p align="center">
+  <img src="assets/board.gif" width="900" alt="Dragging task cards across the board, then switching to the list and the calendar">
+</p>
+
+### AI agents that work in your workspace
+
+Claude Code, Codex or any other MCP client can read your projects, create and update tasks and
+write reports. You see every call as it happens, and you decide which repositories an agent may
+read.
+
+<p align="center">
+  <img src="assets/agent.gif" width="900" alt="Agent calls appear in live activity, then the new tasks show up on the board">
+</p>
+
+### Everything one shortcut away
+
+Press <kbd>Ctrl</kbd> <kbd>K</kbd> to find a project, task or document, or to run a command.
+
+<p align="center">
+  <img src="assets/palette.gif" width="900" alt="Finding a project in the command palette and opening it">
+</p>
+
+### What your projects cost and earn
+
+Track subscriptions and income per project and see them by month and by category. Amounts in
+different currencies are combined only with exchange rates that you set.
+
+<p align="center">
+  <img src="assets/money.gif" width="900" alt="Subscription spending and income charts">
+</p>
+
+### Thirteen themes
+
+Dark and light, plus Midnight, Arctic, Forest, Mocha, Plum, Terminal, High contrast, Sky, Mint,
+Sepia and Blossom.
+
+<p align="center">
+  <img src="assets/themes.gif" width="900" alt="Switching between theme presets in settings">
+</p>
+
+### Also included
+
+- **Repositories:** link local Git repositories to a project and see their status and history.
+- **Docs and reports** in Markdown, inside the workspace.
+- **Anonymous mode** that blurs the projects you choose, for streams and screenshots.
+- **Git sync** for the workspace folder.
+- **Command line:** every agent tool is also a command for scripts.
+
+## Your data stays yours
+
+| | |
+|---|---|
+| **Plain files** | A workspace is a folder of Markdown files with YAML frontmatter. There is no database. Edit the files in any editor, open the folder in Obsidian, or sync it with Git. |
+| **Your edits survive** | The app changes frontmatter key by key. Unknown fields, comments and the Markdown body stay exactly as you wrote them. |
+| **Safe writes** | Every write is atomic, and the app refuses to overwrite a file that changed since it was read. |
+| **Portable** | Settings live in a `gh-finishline-data` folder next to the exe. Nothing is written to AppData, and no browser cache is kept between runs. |
+| **Offline** | The only network calls are Git remotes that you trigger yourself. |
 
 ## Install
 
 Windows 10 or 11 is required.
 
-1. Download the portable build from the Releases page and unpack it anywhere.
+1. Download the portable build from [Releases](https://github.com/ghostWDFR/GH-Finishline-Tracker/releases) and unpack it anywhere.
 2. Run `GH Finishline Tracker.exe`. There is no installer.
 3. On first start, create a workspace (a folder for your data) or open an existing one.
 
 Keep the exe and the `gh-finishline-data` folder together. The app needs Microsoft Edge WebView2
 Runtime, which is included in Windows 10 and 11. Git is optional: it is used for repository
 history and workspace sync.
+
+> [!NOTE]
+> The exe is not code-signed, so Windows SmartScreen may show a warning on first start.
+> Choose **More info**, then **Run anyway**.
 
 ## Connect an AI agent
 
@@ -64,14 +138,14 @@ For other clients, use a generic `.mcp.json`:
 { "mcpServers": { "finishline": { "type": "http", "url": "http://127.0.0.1:7419/mcp" } } }
 ```
 
-### What agents can do
+### What agents can and cannot do
 
-- **Workspace records:** agents create and edit them through validated tools. Writes are atomic,
-  and a tool refuses to overwrite a file that changed since the agent read it.
-- **Repositories:** read-only, and only after you link the repository to a project and switch on
-  **Agents: read-only** for it in the app. Agents cannot grant themselves access.
-- **Secrets:** `.git` internals, `.env` files, keys and credentials are never returned.
-- **Network:** the server binds to `127.0.0.1` only and rejects requests from other origins.
+| | |
+|---|---|
+| **Workspace records** | Agents create and edit them through validated tools, with the same safe writes as the app. |
+| **Repositories** | Read-only, and only after you link a repository to a project and switch on **Agents: read-only** for it. Agents cannot grant themselves access. |
+| **Secrets** | `.git` internals, `.env` files, keys and credentials are never returned. |
+| **Network** | The server binds to `127.0.0.1` only and rejects requests from other origins. |
 
 ## Command line
 
@@ -102,11 +176,12 @@ pnpm typecheck
 cd src-tauri && cargo test
 ```
 
-## Project structure
+<details>
+<summary>Project structure</summary>
 
 ```
 src/           React + TypeScript UI (Vite, Tailwind)
-  lib/         Tauri command wrappers, state store
+  lib/         Tauri command wrappers, state store, themes
   components/  shell, UI primitives, editors
   views/       one file per screen
 src-tauri/     Rust core (Tauri 2)
@@ -120,8 +195,14 @@ src-tauri/     Rust core (Tauri 2)
     cli.rs          MCP tools as commands
 ```
 
+</details>
+
 ## License
 
 The source code is published so that you can check what the app does. It is source-available,
 not open source: you may read the code, build it for your own use and use the official releases,
 but you may not redistribute it, modify it or reuse it in other projects. See [LICENSE](LICENSE).
+
+<div align="center">
+<sub>Made by <a href="https://github.com/ghostWDFR">ghostWDFR</a></sub>
+</div>
