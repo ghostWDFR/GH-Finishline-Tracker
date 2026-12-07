@@ -72,6 +72,15 @@ different currencies are combined only with exchange rates that you set.
   <img src="assets/money.gif" width="900" alt="Subscription spending and income charts">
 </p>
 
+### Anonymous mode for streams and screenshots
+
+Mark the projects you want to keep private, then switch the mode on. Their names, tasks,
+repositories, documents and reports are blurred everywhere until you switch it off.
+
+<p align="center">
+  <img src="assets/anonymous.gif" width="900" alt="Hiding a project, switching anonymous mode on and off">
+</p>
+
 ### Thirteen themes
 
 Dark and light, plus Midnight, Arctic, Forest, Mocha, Plum, Terminal, High contrast, Sky, Mint,
@@ -85,7 +94,6 @@ Sepia and Blossom.
 
 - **Repositories:** link local Git repositories to a project and see their status and history.
 - **Docs and reports** in Markdown, inside the workspace.
-- **Anonymous mode** that blurs the projects you choose, for streams and screenshots.
 - **Git sync** for the workspace folder.
 - **Command line:** every agent tool is also a command for scripts.
 
