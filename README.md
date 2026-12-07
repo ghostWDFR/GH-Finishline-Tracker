@@ -7,7 +7,7 @@
 **See which project is closest to done, and push it over the finish line.**
 
 A local-first desktop workspace for developers who juggle several projects.<br>
-Projects, tasks, subscriptions, income, docs and reports are plain Markdown files on your disk.<br>
+Projects, tasks, subscriptions, income, expenses, docs and reports are plain Markdown files on your disk.<br>
 AI agents work with them through a local MCP server.
 
 [Download](https://github.com/ghostWDFR/GH-Finishline-Tracker/releases) ·
@@ -30,9 +30,9 @@ Starting projects is easy. Finishing them is not. GH Finishline Tracker gives ev
 value, progress, remaining effort and complexity. Projects are ranked by priority and then by
 that score, so the answer to "what should I work on today?" is on the first screen.
 
-- **Windows desktop app**, built with Tauri 2, React and Rust.
+- **Desktop app for Windows and Linux**, built with Tauri 2, React and Rust.
 - **No account, no cloud, no telemetry.** It works fully offline.
-- **Portable.** One exe and a settings folder next to it. Nothing is installed.
+- **Portable.** One program file and a settings folder next to it. Nothing is installed.
 
 ## Features
 
@@ -65,11 +65,11 @@ Press <kbd>Ctrl</kbd> <kbd>K</kbd> to find a project, task or document, or to ru
 
 ### What your projects cost and earn
 
-Track subscriptions and income per project and see them by month and by category. Amounts in
+Track subscriptions, one-off expenses and income per project and see them by month and by category. Amounts in
 different currencies are combined only with exchange rates that you set.
 
 <p align="center">
-  <img src="assets/money.gif" width="900" alt="Subscription spending and income charts">
+  <img src="assets/money.gif" width="900" alt="Income and expenses by month and by category">
 </p>
 
 ### Anonymous mode for streams and screenshots
@@ -79,6 +79,16 @@ repositories, documents and reports are blurred everywhere until you switch it o
 
 <p align="center">
   <img src="assets/anonymous.gif" width="900" alt="Hiding a project, switching anonymous mode on and off">
+</p>
+
+### Only the sections you use
+
+Not every workspace needs every screen. Untick a section in Settings and it leaves the sidebar;
+its records stay on disk, and you can bring it back at any time. The choice is saved in the
+workspace, so each workspace has its own set.
+
+<p align="center">
+  <img src="assets/sidebar.gif" width="900" alt="Hiding sidebar sections in settings and bringing them back">
 </p>
 
 ### Thirteen themes
@@ -104,23 +114,23 @@ Sepia and Blossom.
 | **Plain files** | A workspace is a folder of Markdown files with YAML frontmatter. There is no database. Edit the files in any editor, open the folder in Obsidian, or sync it with Git. |
 | **Your edits survive** | The app changes frontmatter key by key. Unknown fields, comments and the Markdown body stay exactly as you wrote them. |
 | **Safe writes** | Every write is atomic, and the app refuses to overwrite a file that changed since it was read. |
-| **Portable** | Settings live in a `gh-finishline-data` folder next to the exe. Nothing is written to AppData, and no browser cache is kept between runs. |
+| **Portable** | Settings live in a `gh-finishline-data` folder next to the program. Nothing is written to AppData, and no browser cache is kept between runs. |
 | **Offline** | The only network calls are Git remotes that you trigger yourself. |
 
 ## Install
 
-Windows 10 or 11 is required.
+Windows 10 or 11, or Linux x64 (experimental), is required.
 
 1. Download the portable build from [Releases](https://github.com/ghostWDFR/GH-Finishline-Tracker/releases) and unpack it anywhere.
-2. Run `GH Finishline Tracker.exe`. There is no installer.
+2. Run the program: `GH Finishline Tracker` on Windows, `gh-finishline-tracker` on Linux. There is no installer.
 3. On first start, create a workspace (a folder for your data) or open an existing one.
 
-Keep the exe and the `gh-finishline-data` folder together. The app needs Microsoft Edge WebView2
-Runtime, which is included in Windows 10 and 11. Git is optional: it is used for repository
-history and workspace sync.
+Keep the program and the `gh-finishline-data` folder together. On Windows the app needs Microsoft
+Edge WebView2 Runtime, which is included in Windows 10 and 11. On Linux it needs WebKitGTK 4.1; see
+`README.txt` in the archive. Git is optional: it is used for repository history and workspace sync.
 
 > [!NOTE]
-> The exe is not code-signed, so Windows SmartScreen may show a warning on first start.
+> The Windows build is not code-signed, so Windows SmartScreen may show a warning on first start.
 > Choose **More info**, then **Run anyway**.
 
 ## Connect an AI agent
@@ -137,7 +147,7 @@ claude mcp add --transport http --scope user finishline http://127.0.0.1:7419/mc
 STDIO mode works without the app window:
 
 ```bash
-claude mcp add --scope user finishline -- "path/to/GH Finishline Tracker.exe" --mcp-stdio
+claude mcp add --scope user finishline -- "path/to/GH Finishline Tracker" --mcp-stdio
 ```
 
 For other clients, use a generic `.mcp.json`:
@@ -160,12 +170,12 @@ For other clients, use a generic `.mcp.json`:
 Every MCP tool is also a command, so scripts need no MCP client and no running app:
 
 ```bash
-"GH Finishline Tracker.exe" --cli help              # list of commands
-"GH Finishline Tracker.exe" --cli help create_task  # options of one command
-"GH Finishline Tracker.exe" --cli list_projects --workspace "path/to/workspace"
+"GH Finishline Tracker" --cli help              # list of commands
+"GH Finishline Tracker" --cli help create_task  # options of one command
+"GH Finishline Tracker" --cli list_projects --workspace "path/to/workspace"
 ```
 
-Results are printed as JSON. Without `--workspace`, the last workspace opened in the app is used.
+On Linux the program is called `gh-finishline-tracker`. Results are printed as JSON. Without `--workspace`, the last workspace opened in the app is used.
 
 ## Build from source
 
@@ -174,7 +184,7 @@ You need Node.js 24, pnpm 10, a stable Rust toolchain and Microsoft C++ Build To
 ```bash
 pnpm install
 pnpm tauri dev                 # run with hot reload
-pnpm tauri build --no-bundle   # src-tauri/target/release/GH Finishline Tracker.exe
+pnpm tauri build --no-bundle   # the program is written to src-tauri/target/release/
 ```
 
 Checks before a commit:
@@ -197,7 +207,7 @@ src-tauri/     Rust core (Tauri 2)
     workspace.rs    reading and writing records
     frontmatter.rs  line-preserving frontmatter edits
     schema.rs       record types and allowed values
-    finance.rs      subscription and income math
+    finance.rs      subscription, income and expense math
     git.rs, repo.rs Git queries and the read-only repository sandbox
     mcp/            MCP server: HTTP and STDIO
     cli.rs          MCP tools as commands
