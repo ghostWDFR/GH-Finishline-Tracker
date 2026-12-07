@@ -112,6 +112,7 @@ export function ReportList({ projectId, initialId, tall }: { projectId?: string;
             return (
               <button
                 key={r.id}
+                data-rec={r.id}
                 onClick={() => setSel(r.id)}
                 className={clsx("relative flex w-full items-start gap-2.5 rounded-lg px-3 py-2.5 text-left", current?.id === r.id ? "bg-raised" : "hover:bg-hover", anon.cls(r.project))}
               >

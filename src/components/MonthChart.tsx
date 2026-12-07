@@ -132,7 +132,7 @@ export function MonthChart({ months, cur, chart, color = "var(--accent)" }: { mo
           {months.map((m) => {
             const planned = m.planned ?? 0;
             return (
-              <div key={m.month} className="flex h-full min-w-4 flex-1 flex-col justify-end" title={tip(m)}>
+              <div key={m.month} className="flex h-full min-w-4 flex-1 flex-col justify-end" data-tip={tip(m)}>
                 {planned > 0 && <div className="rounded-t-[3px] border border-b-0 border-dashed" style={{ height: `${(planned / max) * 100}%`, borderColor: color }} />}
                 <div className={planned > 0 ? "" : "rounded-t-[3px]"} style={{ height: `${(m.amount / max) * 100}%`, minHeight: m.amount > 0 ? 2 : 0, background: color }} />
               </div>
@@ -181,7 +181,7 @@ function Line({ months, max, tip, color, minWidth }: { months: MonthPoint[]; max
       {/* One column per month: the hover target, with the point drawn at the line's height. */}
       <div className="absolute inset-0 flex">
         {months.map((m) => (
-          <div key={m.month} className="group relative h-full min-w-4 flex-1" title={tip(m)}>
+          <div key={m.month} className="group relative h-full min-w-4 flex-1" data-tip={tip(m)}>
             <span
               className={clsx("absolute left-1/2 size-2 -translate-x-1/2 translate-y-1/2 rounded-full border-2 transition-transform group-hover:scale-150", (m.planned ?? 0) > 0 && "bg-surface")}
               style={{ bottom: `${100 - y(m)}%`, borderColor: color, background: (m.planned ?? 0) > 0 ? undefined : color }}

@@ -205,6 +205,7 @@ export function Ledger({ of: k }: { of: LedgerKind }) {
                     {g.rows.map((r) => (
                       <button
                         key={r.id}
+                        data-rec={r.id}
                         onClick={() => setEditing(r)}
                         className={clsx("grid w-full grid-cols-[90px_minmax(0,1fr)_140px] items-center gap-4 rounded-lg px-3 py-2 text-left hover:bg-hover", blur)}
                       >
@@ -364,7 +365,7 @@ function EntryEditor({ of: k, rec, onClose }: { of: LedgerKind; rec: RecordT | "
                 <Button type="button" variant="danger" icon={<Trash2 size={14} />} onClick={() => setConfirmDelete(true)}>
                   Delete
                 </Button>
-                <Button type="button" variant="ghost" icon={<CopyPlus size={14} />} disabled={!valid} title="Create the same entry dated today" onClick={addAgain}>
+                <Button type="button" variant="ghost" icon={<CopyPlus size={14} />} disabled={!valid} data-tip="Create the same entry dated today" onClick={addAgain}>
                   Add again today
                 </Button>
               </>

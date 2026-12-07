@@ -99,6 +99,7 @@ export function Projects() {
               return (
                 <motion.button
                   key={p.id}
+                  data-rec={p.id}
                   layout="position"
                   initial={{ opacity: 0, y: 4 }}
                   animate={{ opacity: 1, y: 0 }}
@@ -173,7 +174,8 @@ function NewProject({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [name, setName] = useState("");
   const [category, setCategory] = useState("");
   const [repo, setRepo] = useState("");
-  const [share, setShare] = useState(true);
+  // Read access for agents is never given by default: the owner ticks it.
+  const [share, setShare] = useState(false);
   const [priority, setPriority] = useState("P3");
 
   const pick = async () => {
@@ -573,7 +575,7 @@ function HideInAnonymous({ marked, active, onChange }: { marked: boolean; active
   return (
     <button
       onClick={() => onChange(!marked)}
-      title={marked ? (active ? "Hidden now — anonymous mode is on" : "Will be hidden when anonymous mode is on") : "Shown in anonymous mode"}
+      data-tip={marked ? (active ? "Hidden now — anonymous mode is on" : "Will be hidden when anonymous mode is on") : "Shown in anonymous mode"}
       className={clsx(
         "mt-1 flex h-8 items-center gap-2 rounded-lg border px-3 text-xs font-medium transition-colors",
         marked ? "border-[color-mix(in_oklab,var(--violet)_45%,transparent)] bg-[color-mix(in_oklab,var(--violet)_12%,transparent)] text-violet" : "border-line text-muted hover:text-text",

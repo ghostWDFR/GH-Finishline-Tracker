@@ -51,7 +51,7 @@ export function IconButton({ className, children, label, ...rest }: ButtonHTMLAt
     <button
       {...rest}
       aria-label={label}
-      title={label}
+      data-tip={label}
       className={clsx(
         "inline-grid place-items-center size-7 rounded-md text-muted hover:text-text hover:bg-hover transition-colors active:scale-95",
         className,

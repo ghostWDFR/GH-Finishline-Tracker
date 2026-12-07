@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { create } from "zustand";
 import { listen } from "@tauri-apps/api/event";
 import { applyTheme } from "./themes";
+import { showExternalChange } from "./agentMotion";
 import { api, errorText, type Activity, type AppInfo, type Fields, type RecordT, type Snapshot } from "./api";
 
 export type View =
@@ -61,6 +62,8 @@ interface State {
 
 let toastId = 1;
 let listening = false;
+/** A change made outside the window (an agent, another editor) is waiting to be drawn with motion. */
+let externalPending = false;
 
 export const useStore = create<State>((set, get) => ({
   info: null,
@@ -96,6 +99,7 @@ export const useStore = create<State>((set, get) => ({
       let timer: number | undefined;
       await listen<{ paths: string[]; source: string }>("workspace://changed", (ev) => {
         if (ev.payload.source !== "ui") set({ lastExternal: Date.now() });
+        if (ev.payload.source === "agent" || ev.payload.source === "external") externalPending = true;
         window.clearTimeout(timer);
         timer = window.setTimeout(() => get().reload(), 120);
       });
@@ -108,7 +112,17 @@ export const useStore = create<State>((set, get) => ({
   reload: async () => {
     if (!get().info?.workspace_open && !get().snap) return;
     try {
-      set({ snap: await api.snapshot() });
+      const next = await api.snapshot();
+      const before = get().snap;
+      if (externalPending && before && before.root === next.root) {
+        externalPending = false;
+        const known = new Map(before.records.map((r) => [r.id, r.hash]));
+        const touched = new Set(next.records.filter((r) => known.get(r.id) !== r.hash).map((r) => r.id));
+        showExternalChange(() => set({ snap: next }), touched);
+      } else {
+        externalPending = false;
+        set({ snap: next });
+      }
     } catch (e) {
       get().toast(errorText(e), "error");
     }

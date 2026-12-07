@@ -1,6 +1,6 @@
 import { motion } from "motion/react";
 import clsx from "clsx";
-import { AlertTriangle, ArrowUpRight, Bot, CalendarClock, GitCommitHorizontal, Sparkles } from "lucide-react";
+import { AlertTriangle, ArrowUpRight, Bot, CalendarClock, CornerDownRight, Flag, GitCommitHorizontal, Plus, Sparkles, Target } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { api, type RecordT, type SubSummary } from "../lib/api";
 import {
@@ -20,14 +20,14 @@ import {
   sortProjects,
   statusLabel,
   str,
-  taskRank,
   title,
   today,
   LOCALE, plural } from "../lib/meta";
 import { useRepoStatus } from "../lib/repos";
 import { anonCls, useAnon } from "../lib/anon";
 import { useRecords, useStore } from "../lib/store";
-import { Chip, Dot, Empty, Panel } from "../components/ui";
+import { Button, Chip, Dot, Empty, Panel } from "../components/ui";
+import { isBlockedTask, pickFocus, rankWork } from "../lib/focus";
 
 export function Dashboard() {
   const projects = useRecords("project");
@@ -40,10 +40,11 @@ export function Dashboard() {
     api.subSummary().then(setSubs).catch(() => setSubs(null));
   }, [snap]);
 
-  const inPlay = useMemo(
-    () => sortProjects(projects.filter((p) => !["done", "archived", "abandoned"].includes(str(p, "status")))),
-    [projects],
-  );
+  // Paused projects stay visible but stand after the ones that are being worked on.
+  const inPlay = useMemo(() => {
+    const shown = sortProjects(projects.filter((p) => !["done", "archived", "abandoned"].includes(str(p, "status"))));
+    return [...shown.filter((p) => str(p, "status") !== "paused"), ...shown.filter((p) => str(p, "status") === "paused")];
+  }, [projects]);
   const open = useMemo(() => tasks.filter(isOpenTask), [tasks]);
   const overdue = open.filter(isOverdue);
   const dueToday = open.filter((t) => str(t, "due").slice(0, 10) === today());
@@ -67,8 +68,9 @@ export function Dashboard() {
 
       <div className="grid grid-cols-[minmax(0,1fr)_360px] gap-5 px-8 pb-10 pt-4 max-[1280px]:grid-cols-1">
         <div className="min-w-0 space-y-5">
+          <TodayCard projects={projects} tasks={tasks} />
           <FinishLanes projects={inPlay} tasks={tasks} />
-          <PriorityWork tasks={open} projects={projects} />
+          <PriorityWork tasks={tasks} projects={projects} />
         </div>
         <div className="space-y-5">
           <MoneyCard subs={subs} />
@@ -77,6 +79,144 @@ export function Dashboard() {
         </div>
       </div>
     </div>
+  );
+}
+
+// ------------------------------------------------------------------ today
+
+/**
+ * One active project, its finish line and one task that can be done now, opened from here.
+ * A blocker is shown with the step that clears it, and the task with the blocks it clears.
+ */
+function TodayCard({ projects, tasks }: { projects: RecordT[]; tasks: RecordT[] }) {
+  const go = useStore((s) => s.go);
+  const edit = useStore((s) => s.edit);
+  const openQuickTask = useStore((s) => s.openQuickTask);
+  const anon = useAnon();
+  const focus = useMemo(() => pickFocus(projects, tasks), [projects, tasks]);
+
+  const heading = (
+    <div className="flex items-center gap-2 text-xs font-semibold text-accent">
+      <Target size={14} />
+      What to do today
+    </div>
+  );
+  if (!focus)
+    return (
+      <Panel className="px-6 py-5">
+        {heading}
+        <p className="mt-2 text-sm text-muted">No project is active. Set the status of one project to Active, and it appears here with one task to do.</p>
+      </Panel>
+    );
+
+  const { project: p, task, clears, blockers } = focus;
+  const prio = str(p, "priority") || "P3";
+  const color = priorityColor[prio] ?? "var(--faint)";
+  const finish = str(p, "finish_line");
+  const next = str(p, "next_action");
+  const taskPrio = str(task, "priority") || "medium";
+  const due = str(task, "due");
+  const shownBlockers = blockers.slice(0, 4);
+  const link = (t: RecordT) => (
+    <button key={t.id} className="max-w-full truncate rounded bg-raised px-1.5 py-px text-left text-text hover:text-accent" onClick={() => edit(t.id)}>
+      {title(t)}
+    </button>
+  );
+
+  return (
+    <Panel className="overflow-hidden">
+      <div className={clsx("px-6 py-5", anon.cls(p.id))}>
+        {heading}
+        <div className="mt-2 flex items-center gap-2">
+          <span className="rounded px-1 text-[10.5px] font-bold tabular" style={{ color, background: `color-mix(in oklab, ${color} 15%, transparent)` }} data-tip={projectPriorityLabel[prio]}>
+            {prio}
+          </span>
+          <button className="display min-w-0 truncate text-lg font-semibold hover:text-accent" onClick={() => go({ view: "project", id: p.id })}>
+            {title(p)}
+          </button>
+          <span className="ml-auto shrink-0 text-xs tabular text-muted">{Math.max(0, Math.min(100, num(p, "progress")))}% done</span>
+        </div>
+        <div className="mt-1 flex items-start gap-2 text-sm text-muted">
+          <Flag size={14} className="mt-0.5 shrink-0" />
+          <span className="min-w-0">{finish || "No finish line yet. Open the project and write what done means."}</span>
+        </div>
+
+        {task ? (
+          <div data-rec={task.id} className="mt-4 rounded-xl border border-line bg-raised px-4 py-3">
+            <div className="flex items-center gap-3">
+              <span className="h-9 w-1 shrink-0 rounded-full" style={{ background: priorityColor[taskPrio] }} data-tip={priorityLabel[taskPrio]} />
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-[15px] font-medium">{title(task)}</div>
+                <div className="mt-0.5 flex items-center gap-2 text-xs text-muted">
+                  <span>{statusLabel[str(task, "status") || "todo"]}</span>
+                  {due && <span className={clsx("tabular", isOverdue(task) && "text-p1")}>due {relDay(due)}</span>}
+                  {str(task, "estimate") && <span>{str(task, "estimate")}</span>}
+                </div>
+              </div>
+              <Button variant="primary" onClick={() => edit(task.id)}>
+                Open task
+              </Button>
+            </div>
+            {clears.length > 0 && (
+              <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-line-soft pt-2.5 text-xs text-muted">
+                <CornerDownRight size={13} className="shrink-0 text-ok" />
+                <span>Finishing it clears the block on</span>
+                {clears.slice(0, 3).map(link)}
+                {clears.length > 3 && <span>and {clears.length - 3} more</span>}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="mt-4 flex items-center gap-3 rounded-xl border border-dashed border-line px-4 py-3">
+            <div className="min-w-0 flex-1 text-sm">
+              <div>No task of this project can be done right now.</div>
+              <div className="mt-0.5 truncate text-xs text-muted">{next ? `Next action: ${next}` : "Add the next small step as a task."}</div>
+            </div>
+            <Button icon={<Plus size={15} />} onClick={() => openQuickTask({ project: p.id, status: "todo" })}>
+              Add a task
+            </Button>
+          </div>
+        )}
+
+        {shownBlockers.length > 0 && (
+          <div className="mt-4">
+            <div className="text-xs font-medium text-muted">In the way</div>
+            <ul className="mt-1.5 space-y-2">
+              {shownBlockers.map((b, i) => (
+                <li key={b.task?.id ?? `own-${i}`} className="flex items-start gap-2 text-sm">
+                  <AlertTriangle size={14} className="mt-0.5 shrink-0 text-p1" />
+                  <div className="min-w-0 flex-1">
+                    {b.task ? (
+                      <button className="max-w-full truncate text-left hover:text-accent" onClick={() => edit(b.task!.id)}>
+                        {title(b.task)}
+                      </button>
+                    ) : (
+                      <div>{b.text}</div>
+                    )}
+                    <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted">
+                      <CornerDownRight size={13} className="shrink-0" />
+                      {b.clearedBy.length > 0 ? (
+                        <>
+                          <span>Cleared by</span>
+                          {b.clearedBy.slice(0, 3).map(link)}
+                        </>
+                      ) : b.task ? (
+                        <span>Nothing says what clears it. Open the task and add the tasks it depends on.</span>
+                      ) : next ? (
+                        <span>Next action: {next}</span>
+                      ) : (
+                        <span>No next action is set for the project.</span>
+                      )}
+                    </div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+            {blockers.length > shownBlockers.length && <div className="mt-2 text-xs text-faint">and {blockers.length - shownBlockers.length} more</div>}
+          </div>
+        )}
+      </div>
+    </Panel>
   );
 }
 
@@ -156,19 +296,19 @@ function Lane({ p, i, openTasks }: { p: RecordT; i: number; openTasks: number })
     >
       <div className="min-w-0 pr-5">
         <div className="flex items-center gap-2">
-          <span className="rounded px-1 text-[10.5px] font-bold tabular" style={{ color, background: `color-mix(in oklab, ${color} 15%, transparent)` }} title={projectPriorityLabel[prio]}>
+          <span className="rounded px-1 text-[10.5px] font-bold tabular" style={{ color, background: `color-mix(in oklab, ${color} 15%, transparent)` }} data-tip={projectPriorityLabel[prio]}>
             {prio}
           </span>
           <span className="display truncate text-[15px] font-semibold">{title(p)}</span>
           {status !== "active" && <span className="text-xs text-faint">{statusLabel[status] ?? status}</span>}
           {(status === "blocked" || str(p, "blockers")) && (
-            <span title={hide ? undefined : str(p, "blockers") || "Blocked"} className="flex shrink-0 items-center gap-1 text-[10.5px] text-p1">
+            <span data-tip={hide ? undefined : str(p, "blockers") || "Blocked"} className="flex shrink-0 items-center gap-1 text-[10.5px] text-p1">
               <AlertTriangle size={11} />
               blocker
             </span>
           )}
         </div>
-        <div className="mt-0.5 truncate text-xs text-muted" title={hide ? undefined : next}>
+        <div className="mt-0.5 truncate text-xs text-muted" data-tip={hide ? undefined : next}>
           {next ? next : <span className="text-faint">No next action set</span>}
         </div>
       </div>
@@ -202,12 +342,12 @@ function Lane({ p, i, openTasks }: { p: RecordT; i: number; openTasks: number })
 
       <div className="flex items-center justify-end gap-3 pl-5 text-xs">
         <div className="text-right">
-          <div className="tabular text-[15px] font-semibold" title="finish_score: higher = closer to a valuable finish">
+          <div className="tabular text-[15px] font-semibold" data-tip="finish_score: higher = closer to a valuable finish">
             {score.toFixed(2)}
           </div>
           <div className="text-faint">score</div>
         </div>
-        <div className="w-[84px] text-right" title={openTasks ? plural(openTasks, "open task") : "No open tasks"}>
+        <div className="w-[84px] text-right" data-tip={openTasks ? plural(openTasks, "open task") : "No open tasks"}>
           <div className="text-text">{effort === "unknown" ? "effort ?" : effortLabel[effort]}</div>
           <div className="flex items-center justify-end gap-1 text-faint">
             <span className="size-1.5 rounded-full" style={{ background: complexityColor[cx] }} />
@@ -226,14 +366,9 @@ function PriorityWork({ tasks, projects }: { tasks: RecordT[]; projects: RecordT
   const go = useStore((s) => s.go);
   const byId = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
   const anon = useAnon();
-  const projectRank = (t: RecordT) => {
-    const p = t.project ? byId.get(t.project) : undefined;
-    return ["P1", "P2", "P3", "P4"].indexOf(str(p, "priority")) + 1 || 5;
-  };
-  const ranked = useMemo(() => {
-    const score = (t: RecordT) => (isOverdue(t) ? -10 : 0) + (str(t, "status") === "in_progress" ? -2 : 0) + taskRank(t) * 2 + projectRank(t);
-    return [...tasks].filter((t) => str(t, "status") !== "backlog").sort((a, b) => score(a) - score(b)).slice(0, 9);
-  }, [tasks, byId]); // eslint-disable-line
+  const taskById = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks]);
+  // Tasks that can be done come first; blocked ones follow, and paused projects are left out (lib/focus).
+  const ranked = useMemo(() => rankWork(tasks, projects).slice(0, 9), [tasks, projects]);
 
   return (
     <Panel title="Work that moves the finish line" action={<button className="text-xs text-muted hover:text-text" onClick={() => go({ view: "tasks" })}>All tasks</button>}>
@@ -246,12 +381,12 @@ function PriorityWork({ tasks, projects }: { tasks: RecordT[]; projects: RecordT
             const due = str(t, "due");
             const prio = str(t, "priority") || "medium";
             return (
-              <motion.li key={t.id} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.2 + i * 0.03 }}>
+              <motion.li key={t.id} data-rec={t.id} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.2 + i * 0.03 }}>
                 <button onClick={() => (go({ view: "tasks" }), edit(t.id))} className={clsx("flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left hover:bg-hover", anon.cls(t.project))}>
-                  <span className="h-4 w-1 shrink-0 rounded-full" style={{ background: priorityColor[prio] }} title={priorityLabel[prio]} />
+                  <span className="h-4 w-1 shrink-0 rounded-full" style={{ background: priorityColor[prio] }} data-tip={priorityLabel[prio]} />
                   <span className="min-w-0 flex-1 truncate text-sm">{title(t)}</span>
                   {str(t, "status") === "in_progress" && <Chip color="var(--accent)">In progress</Chip>}
-                  {str(t, "status") === "blocked" && <Chip color="var(--p1)">Blocked</Chip>}
+                  {str(t, "status") === "blocked" ? <Chip color="var(--p1)">Blocked</Chip> : isBlockedTask(t, taskById) && <Chip color="var(--p1)">Waiting</Chip>}
                   {p && <span className="max-w-[140px] truncate text-xs text-muted">{title(p)}</span>}
                   {due && <span className={clsx("w-20 text-right text-xs tabular", isOverdue(t) ? "text-p1" : "text-faint")}>{relDay(due)}</span>}
                 </button>
@@ -351,7 +486,7 @@ function PulseRow({ name, path, onClick, hidden }: { name: string; path: string;
 function Spark({ value }: { value: number }) {
   const w = Math.min(40, Math.round(Math.sqrt(value) * 6));
   return (
-    <span className="flex w-14 items-center justify-end gap-1.5" title={`${value} commits in 30 days`}>
+    <span className="flex w-14 items-center justify-end gap-1.5" data-tip={`${value} commits in 30 days`}>
       <span className="h-1 rounded-full bg-ok/70" style={{ width: w }} />
       <span className="text-2xs tabular text-faint">{value}</span>
     </span>
@@ -376,7 +511,7 @@ function AgentFeed({ reports }: { reports: RecordT[] }) {
           </p>
         )}
         {latest.map((r) => (
-          <button key={r.id} onClick={() => go({ view: "reports", id: r.id })} className={clsx("flex w-full items-start gap-3 rounded-lg px-3 py-2 text-left hover:bg-hover", anon.cls(r.project))}>
+          <button key={r.id} data-rec={r.id} onClick={() => go({ view: "reports", id: r.id })} className={clsx("flex w-full items-start gap-3 rounded-lg px-3 py-2 text-left hover:bg-hover", anon.cls(r.project))}>
             <Sparkles size={15} className="mt-0.5 text-violet" />
             <span className="min-w-0 flex-1">
               <span className="block truncate text-sm">{title(r)}</span>

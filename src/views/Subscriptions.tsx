@@ -88,6 +88,7 @@ export function Subscriptions() {
                     return (
                       <motion.button
                         key={s.id}
+                        data-rec={s.id}
                         layout="position"
                         initial={{ opacity: 0 }}
                         animate={{ opacity: 1 }}

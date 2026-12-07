@@ -29,7 +29,7 @@ function Cell({ date, count, max, color, noun, dim }: { date: Date; count: numbe
   const l = level(count, max);
   return (
     <span
-      title={`${count === 0 ? `No ${noun[1]}` : plural(count, noun[0], noun[1])} · ${dayLabel(date)}`}
+      data-tip={`${count === 0 ? `No ${noun[1]}` : plural(count, noun[0], noun[1])} · ${dayLabel(date)}`}
       className={clsx("block aspect-square w-full rounded-[3px]", dim && "opacity-35")}
       style={{ background: l === 0 ? "var(--raised)" : `color-mix(in oklab, ${color} ${MIX[l]}%, var(--raised))` }}
     />
@@ -110,7 +110,7 @@ export function Heatmap({
       <button
         type="button"
         aria-expanded={open}
-        title={open ? "Show the last 30 days" : "Show the whole year"}
+        data-tip={open ? "Show the last 30 days" : "Show the whole year"}
         onClick={() => setOpen((v) => !v)}
         className="block w-full rounded-2xl px-5 pt-3.5 pb-3 text-left hover:bg-hover/40"
       >

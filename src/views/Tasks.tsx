@@ -24,7 +24,7 @@ import clsx from "clsx";
 import { createPortal } from "react-dom";
 import { SIDEBAR_DROP_ID } from "../components/Shell";
 import { Archive, CalendarDays, ChevronLeft, ChevronRight, Columns3, List, Plus, Search, Trash2, X } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, errorText, type RecordT } from "../lib/api";
 import {
   BOARD_STATUSES,
@@ -43,6 +43,7 @@ import {
   today,
   LOCALE, plural, taskCardStyle, taskColor } from "../lib/meta";
 import { useRecords, useStore } from "../lib/store";
+import { pauseAgentMotion } from "../lib/agentMotion";
 import { anonCls, useAnon } from "../lib/anon";
 import { Button, Chip, Empty, IconButton, Modal, PageHeader, Segmented, Select, SpaceHint, spring, useSpaceToConfirm } from "../components/ui";
 import { bump, Heatmap, type DayCounts } from "../components/Heatmap";
@@ -286,6 +287,26 @@ function DropZone({ id, icon, label, hint, color }: { id: string; icon: ReactNod
   );
 }
 
+/**
+ * How long the held card must stay over another column before that column makes room for it.
+ * A card that is only carried across a column on its way further does not touch it: without
+ * the wait every column on the way opened a gap and closed it again, as if the card hit it.
+ */
+const HOP_MS = 140;
+
+type Cols = Record<string, string[]>;
+const colOf = (c: Cols, id: string) => (id in c ? id : Object.keys(c).find((k) => c[k].includes(id)));
+
+/** The board with card `id` moved to the column of `overId` (at that card's place, or at the end). */
+function hop(c: Cols, id: string, overId: string): Cols {
+  const from = colOf(c, id);
+  const to = colOf(c, overId);
+  if (!from || !to || from === to) return c;
+  const dst = [...c[to]];
+  dst.splice(overId in c ? dst.length : Math.max(0, dst.indexOf(overId)), 0, id);
+  return { ...c, [from]: c[from].filter((x) => x !== id), [to]: dst };
+}
+
 function Board({ tasks, projectName, showProject, showArchived }: { tasks: RecordT[]; projectName: Map<string, string>; showProject: boolean; showArchived: boolean }) {
   const columns = useMemo(() => (showArchived ? COLUMN_IDS : [...BOARD_STATUSES]), [showArchived]);
   const reload = useStore((s) => s.reload);
@@ -303,14 +324,22 @@ function Board({ tasks, projectName, showProject, showArchived }: { tasks: Recor
   const [overCol, setOverCol] = useState<string | null>(null);
   // A card dropped on a sidebar area leaves the board: it must not fly back to its column first.
   const [flyHome, setFlyHome] = useState(true);
-  useEffect(() => setCols(base), [base]);
+  // Before paint, so a change made by an agent is measured and animated in one frame (agentMotion).
+  useLayoutEffect(() => setCols(base), [base]);
+  // While a card is held, changes from outside are drawn without motion: the board is already moving.
+  useEffect(() => {
+    pauseAgentMotion(!!activeId);
+    return () => pauseAgentMotion(false);
+  }, [activeId]);
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
 
-  const findCol = (id: string) => (id in cols ? id : Object.keys(cols).find((c) => cols[c].includes(id)));
+  const findCol = (id: string) => colOf(cols, id);
+  const hopTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(hopTimer.current), []);
 
   // Card dropped on "Delete": waiting for confirmation.
   const [deleting, setDeleting] = useState<{ id: string; title: string } | null>(null);
@@ -363,20 +392,18 @@ function Board({ tasks, projectName, showProject, showArchived }: { tasks: Recor
   const onOver = (e: DragOverEvent) => {
     const { active, over } = e;
     setOverCol(over ? findCol(String(over.id)) ?? null : null);
+    window.clearTimeout(hopTimer.current);
     if (!over) return;
-    const from = findCol(String(active.id));
-    const to = findCol(String(over.id));
-    if (!from || !to || from === to) return;
-    setCols((c) => {
-      const src = c[from].filter((x) => x !== active.id);
-      const dst = [...c[to]];
-      const idx = over.id in c ? dst.length : Math.max(0, dst.indexOf(String(over.id)));
-      dst.splice(idx, 0, String(active.id));
-      return { ...c, [from]: src, [to]: dst };
-    });
+    const id = String(active.id);
+    const overId = String(over.id);
+    const to = findCol(overId);
+    if (!to || findCol(id) === to) return;
+    // The column makes room only when the card stays over it (see HOP_MS).
+    hopTimer.current = window.setTimeout(() => setCols((c) => hop(c, id, overId)), HOP_MS);
   };
   const onEnd = async (e: DragEndEvent) => {
     settle();
+    window.clearTimeout(hopTimer.current);
     setActiveId(null);
     setOverCol(null);
     const { active, over } = e;
@@ -392,15 +419,16 @@ function Board({ tasks, projectName, showProject, showArchived }: { tasks: Recor
       else await leaveBoard(id, title(dropped), false);
       return;
     }
-    const col = findCol(id);
+    // A card dropped before its wait over a new column ended goes to that column all the same.
+    const placed = hop(cols, id, String(over.id));
+    const col = colOf(placed, id);
     if (!col) return;
-    let ids = cols[col];
+    let ids = placed[col];
     const overIdx = ids.indexOf(String(over.id));
     const curIdx = ids.indexOf(id);
-    if (overIdx >= 0 && overIdx !== curIdx) {
-      ids = arrayMove(ids, curIdx, overIdx);
-      setCols((c) => ({ ...c, [col]: ids }));
-    }
+    // After a move to another column the card already stands at the place it was dropped on.
+    if (placed === cols && overIdx >= 0 && overIdx !== curIdx) ids = arrayMove(ids, curIdx, overIdx);
+    if (placed !== cols || ids !== placed[col]) setCols({ ...placed, [col]: ids });
     const task = byId.get(id);
     if (!task) return;
     const statusChanged = (str(task, "status") || "todo") !== col;
@@ -440,7 +468,7 @@ function Board({ tasks, projectName, showProject, showArchived }: { tasks: Recor
   const active = activeId ? byId.get(activeId) : undefined;
 
   return (
-    <DndContext sensors={sensors} collisionDetection={boardCollision} onDragStart={onStart} onDragMove={(e: DragMoveEvent) => (dragX.set(e.delta.x), dragY.set(e.delta.y))} onDragOver={onOver} onDragEnd={onEnd} onDragCancel={() => (settle(), setActiveId(null), setOverCol(null), setCols(base))}>
+    <DndContext sensors={sensors} collisionDetection={boardCollision} onDragStart={onStart} onDragMove={(e: DragMoveEvent) => (dragX.set(e.delta.x), dragY.set(e.delta.y))} onDragOver={onOver} onDragEnd={onEnd} onDragCancel={() => (settle(), window.clearTimeout(hopTimer.current), setActiveId(null), setOverCol(null), setCols(base))}>
       <div className="flex h-full min-h-[420px] gap-2.5 overflow-x-auto pb-2">
         {columns.map((s) => (
           <Column key={s} status={s} highlight={!!activeId && overCol === s} count={cols[s]?.length ?? 0} onAdd={() => openQuickTask({ status: s })}>
@@ -551,7 +579,7 @@ function Column({ status, count, children, onAdd, highlight }: { status: string;
           <Plus size={14} />
         </IconButton>
       </div>
-      <div className="flex min-h-16 flex-1 flex-col gap-2 overflow-y-auto px-2 pb-2">{children}</div>
+      <div data-flip-scope className="flex min-h-16 flex-1 flex-col gap-2 overflow-y-auto px-2 pb-2">{children}</div>
     </div>
   );
 }
@@ -586,6 +614,7 @@ function Card({ t, project, lifted }: { t: RecordT; project?: string; lifted?: b
   return (
     <div
       data-card
+      data-flip={lifted ? undefined : t.id}
       onClick={() => edit(t.id)}
       // A painted card keeps its colour in every column; the accent border of a held or open
       // card still wins over the colour's own border.
@@ -672,6 +701,7 @@ function ListView({ tasks, projectName, showProject }: { tasks: RecordT[]; proje
               return (
                 <motion.tr
                   key={t.id}
+                  data-rec={t.id}
                   layout="position"
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
@@ -831,6 +861,7 @@ function DayCell({ id, day, outside, isToday, past, children }: { id: string; da
   return (
     <div
       ref={setNodeRef}
+      data-flip-scope
       className={clsx(
         "flex min-h-0 flex-col gap-0.5 overflow-hidden border-b border-r border-line-soft p-1 transition-colors",
         outside && "bg-bg/40",
@@ -859,6 +890,7 @@ function CalTask({ t, onOpen }: { t: RecordT; onOpen: () => void }) {
       ref={setNodeRef}
       {...attributes}
       {...listeners}
+      data-flip={t.id}
       onClick={onOpen}
       className={clsx(
         "flex items-center gap-1.5 truncate rounded-md px-1.5 py-0.5 text-left text-[11.5px] hover:bg-hover",
@@ -881,7 +913,7 @@ function Unscheduled({ tasks, onOpen }: { tasks: RecordT[]; onOpen: (id: string)
       <div className="px-3.5 pt-3 pb-2 text-sm font-semibold">
         No due date <span className="text-xs font-normal text-faint">{tasks.length}</span>
       </div>
-      <div className="flex-1 space-y-0.5 overflow-y-auto px-2 pb-2">
+      <div data-flip-scope className="flex-1 space-y-0.5 overflow-y-auto px-2 pb-2">
         {tasks.map((t) => (
           <CalTask key={t.id} t={t} onOpen={() => onOpen(t.id)} />
         ))}

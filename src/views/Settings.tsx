@@ -145,14 +145,14 @@ function About({ version }: { version?: string }) {
         <p>GH Finishline Tracker{version ? ` ${version}` : ""}</p>
         <p>
           Made by{" "}
-          <button className="text-accent hover:underline" title={AUTHOR_URL} onClick={() => openUrl(AUTHOR_URL).catch(() => undefined)}>
+          <button className="text-accent hover:underline" data-tip={AUTHOR_URL} onClick={() => openUrl(AUTHOR_URL).catch(() => undefined)}>
             {AUTHOR}
           </button>
           .
         </p>
         <p>
           New versions and source code:{" "}
-          <button className="text-accent hover:underline" title={REPO_URL} onClick={() => openUrl(REPO_URL).catch(() => undefined)}>
+          <button className="text-accent hover:underline" data-tip={REPO_URL} onClick={() => openUrl(REPO_URL).catch(() => undefined)}>
             {REPO_URL.replace("https://", "")}
           </button>
           . Links open in your browser.

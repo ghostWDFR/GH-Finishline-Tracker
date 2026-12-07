@@ -1,12 +1,12 @@
 import { anonCls, useAnon } from "../lib/anon";
 import { AnimatePresence, motion } from "motion/react";
 import clsx from "clsx";
-import { Check, Copy, PenLine, Eye, ShieldCheck, Radio } from "lucide-react";
+import { Check, Copy, KeyRound, PenLine, Eye, ShieldCheck, Radio } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, errorText } from "../lib/api";
 import { normRepo, projectRepos, repoLabel } from "../lib/meta";
 import { useRecords, useStore } from "../lib/store";
-import { Button, Dot, Label, PageHeader, Panel, Segmented, spring } from "../components/ui";
+import { Button, Dot, Label, Modal, PageHeader, Panel, Segmented, SpaceHint, spring, useSpaceToConfirm } from "../components/ui";
 
 export function useCopy() {
   const [copied, setCopied] = useState<string | null>(null);
@@ -34,10 +34,11 @@ export function CopyButton({ text, label = "Copy", primary }: { text: string; la
   );
 }
 
-function Snippet({ text, note }: { text: string; note?: string }) {
+/** `shown` is what is drawn when it differs from what is copied (the access token is drawn masked). */
+function Snippet({ text, shown, note }: { text: string; shown?: string; note?: string }) {
   return (
     <div className="group relative">
-      <pre className="selectable whitespace-pre-wrap break-all rounded-xl border border-line bg-bg px-4 py-3 pr-28 font-mono text-[12px] leading-relaxed text-text">{text}</pre>
+      <pre className={clsx("whitespace-pre-wrap break-all rounded-xl border border-line bg-bg px-4 py-3 pr-28 font-mono text-[12px] leading-relaxed text-text", (shown ?? text) === text && "selectable")}>{shown ?? text}</pre>
       <div className="absolute right-2 top-2">
         <CopyButton text={text} />
       </div>
@@ -57,7 +58,9 @@ export function Agents() {
   const anon = useAnon();
   const mcp = info?.mcp;
   const [client, setClient] = useState<Client>("claude");
-  const [transport, setTransport] = useState<"http" | "stdio">("http");
+  // STDIO needs no server, so it is offered first until the HTTP server is running.
+  const [transport, setTransport] = useState<"http" | "stdio">(mcp?.running ? "http" : "stdio");
+  const [askToken, setAskToken] = useState(false);
   const [port, setPort] = useState(String(mcp?.port ?? 7419));
   const [busy, setBusy] = useState(false);
   useEffect(() => setPort(String(mcp?.port ?? 7419)), [mcp?.port]);
@@ -81,17 +84,37 @@ export function Agents() {
     setBusy(false);
   };
 
+  const newToken = async () => {
+    setAskToken(false);
+    setBusy(true);
+    try {
+      await api.mcpNewToken();
+      await refreshInfo();
+      toast("New access token created. Update the configuration of your clients.", "ok");
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+    setBusy(false);
+  };
+  useSpaceToConfirm(askToken, newToken);
+
+  // The token is created when the server is started for the first time.
+  const token = mcp?.token || "";
+  const bearer = `Bearer ${token || "<token>"}`;
+  const masked = token ? `${token.slice(0, 4)}${"•".repeat(12)}${token.slice(-4)}` : "";
+  const httpNote = (text: string) => (!token ? "Start the server first: that creates your access token." : !mcp?.running ? `${text} The server is off now: start it above.` : `${text} The token is drawn masked; Copy takes the whole text.`);
+
   const snippets: Record<Client, Record<"http" | "stdio", { text: string; note: string }>> = {
     claude: {
-      http: { text: `claude mcp add --transport http --scope user finishline ${url}`, note: "Run once in a terminal. Works while GH Finishline Tracker is open." },
+      http: { text: `claude mcp add --transport http --scope user finishline ${url} --header "Authorization: ${bearer}"`, note: httpNote("Run once in a terminal. Works while GH Finishline Tracker is open.") },
       stdio: { text: `claude mcp add --scope user finishline -- "${exe}" --mcp-stdio`, note: "Claude Code starts the server itself; the app does not need to be open." },
     },
     codex: {
-      http: { text: `# ~/.codex/config.toml\n[mcp_servers.finishline]\nurl = "${url}"`, note: "Add to Codex's config.toml. Works while GH Finishline Tracker is open." },
+      http: { text: `# ~/.codex/config.toml\n[mcp_servers.finishline]\nurl = "${url}"\nhttp_headers = { "Authorization" = "${bearer}" }`, note: httpNote("Add to Codex's config.toml. Works while GH Finishline Tracker is open.") },
       stdio: { text: `# ~/.codex/config.toml\n[mcp_servers.finishline]\ncommand = "${exe}"\nargs = ["--mcp-stdio"]`, note: "Codex starts the server itself; the app does not need to be open." },
     },
     json: {
-      http: { text: JSON.stringify({ mcpServers: { finishline: { type: "http", url } } }, null, 2), note: "For .mcp.json or any client that accepts the standard JSON format." },
+      http: { text: JSON.stringify({ mcpServers: { finishline: { type: "http", url, headers: { Authorization: bearer } } } }, null, 2), note: httpNote("For .mcp.json or any client that accepts the standard JSON format.") },
       stdio: { text: JSON.stringify({ mcpServers: { finishline: { command: exe, args: ["--mcp-stdio"] } } }, null, 2), note: "STDIO variant: the client launches GH Finishline Tracker in server mode." },
     },
   };
@@ -112,8 +135,8 @@ export function Agents() {
           <section className="relative overflow-hidden rounded-2xl border border-line bg-surface p-6 shadow-[var(--shadow)]">
             <div className="flex items-center gap-2 text-sm">
               <Dot color={mcp?.running ? "var(--ok)" : mcp?.error ? "var(--p1)" : "var(--faint)"} pulse={mcp?.running} />
-              <span className={mcp?.running ? "text-ok" : "text-muted"}>{mcp?.running ? "Server is running" : mcp?.error ? "Server could not start" : "Server is off"}</span>
-              <span className="ml-auto text-xs text-faint">Local only · 127.0.0.1 · no account, no cloud</span>
+              <span className={mcp?.running ? "text-ok" : "text-muted"}>{mcp?.running ? "HTTP server is running" : mcp?.error ? "HTTP server could not start" : "HTTP server is off"}</span>
+              <span className="ml-auto text-xs text-faint">Local only · 127.0.0.1 · access token · no account, no cloud</span>
             </div>
             <div className="mt-4 flex items-center gap-3">
               <motion.div layout className="selectable min-w-0 flex-1 truncate rounded-xl border border-line bg-bg px-4 py-3 font-mono text-[17px] tracking-tight">
@@ -122,6 +145,22 @@ export function Agents() {
               <CopyButton text={url} label="Copy address" primary />
             </div>
             {mcp?.error && <p className="mt-3 text-sm text-p1">{mcp.error}. Choose another port below.</p>}
+            {!mcp?.running && !mcp?.error && (
+              <p className="mt-3 text-sm text-muted">The server starts only when you start it. A client on this computer can use STDIO instead, which needs no server; see "Connect a client" below.</p>
+            )}
+            {token && (
+              <div className="mt-4 flex items-center gap-3">
+                <KeyRound size={15} className="shrink-0 text-muted" />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate font-mono text-sm">{masked}</div>
+                  <div className="text-xs text-faint">Access token. Every request must carry it; the commands below already do.</div>
+                </div>
+                <CopyButton text={token} label="Copy token" />
+                <Button size="sm" variant="ghost" disabled={busy} onClick={() => setAskToken(true)}>
+                  New token
+                </Button>
+              </div>
+            )}
             <div className="mt-5 flex items-end gap-3">
               <div>
                 <Label>Port</Label>
@@ -163,7 +202,7 @@ export function Agents() {
               </div>
               <AnimatePresence mode="wait">
                 <motion.div key={client + transport} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.15 }}>
-                  <Snippet text={sn.text} note={sn.note} />
+                  <Snippet text={sn.text} shown={token ? sn.text.replaceAll(token, masked) : undefined} note={sn.note} />
                 </motion.div>
               </AnimatePresence>
             </div>
@@ -244,6 +283,18 @@ export function Agents() {
           </Panel>
         </div>
       </div>
+      <Modal open={askToken} onClose={() => setAskToken(false)} title="Create a new access token?" width={460}>
+        <p className="px-5 pt-2 text-sm text-muted">Clients that use the current token are refused until you put the new one into their configuration.</p>
+        <div className="flex items-center justify-end gap-2 p-5">
+          <SpaceHint action="create" />
+          <Button variant="ghost" onClick={() => setAskToken(false)}>
+            Keep the current token
+          </Button>
+          <Button variant="primary" onClick={newToken}>
+            Create new token
+          </Button>
+        </div>
+      </Modal>
     </div>
   );
 }

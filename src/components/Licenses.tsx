@@ -87,7 +87,7 @@ export function Licenses({ open, onClose, version }: { open: boolean; onClose: (
               </p>
             </div>
             {item && (
-              <button className="flex shrink-0 items-center gap-1.5 text-xs text-accent hover:underline" title={item.url} onClick={() => openUrl(item.url).catch(() => undefined)}>
+              <button className="flex shrink-0 items-center gap-1.5 text-xs text-accent hover:underline" data-tip={item.url} onClick={() => openUrl(item.url).catch(() => undefined)}>
                 <ExternalLink size={13} /> Source
               </button>
             )}

@@ -78,7 +78,7 @@ export function TitleBar() {
         <button
           className="grid size-8 place-items-center rounded-md text-muted hover:bg-hover hover:text-text"
           onClick={() => setTheme(nextTheme(theme.id).id)}
-          title={`Theme: ${theme.label}. Click for ${nextTheme(theme.id).label}`}
+          data-tip={`Theme: ${theme.label}. Click for ${nextTheme(theme.id).label}`}
         >
           <AnimatePresence mode="wait" initial={false}>
             <motion.span key={theme.id} initial={{ rotate: -90, opacity: 0 }} animate={{ rotate: 0, opacity: 1 }} exit={{ rotate: 90, opacity: 0 }} transition={{ duration: 0.18 }}>
@@ -118,7 +118,7 @@ function AnonToggle() {
         role="switch"
         aria-checked={on}
         onClick={() => (on ? setConfirm(true) : turnOn())}
-        title={on ? `Anonymous mode: ${count} project${count === 1 ? "" : "s"} hidden` : "Anonymous mode is off"}
+        data-tip={on ? `Anonymous mode: ${count} project${count === 1 ? "" : "s"} hidden` : "Anonymous mode is off"}
         className={clsx(
           "mr-1 flex h-7 items-center gap-2 rounded-full border pl-2.5 pr-1 text-xs font-medium transition-colors",
           on ? "border-[color-mix(in_oklab,var(--violet)_50%,transparent)] bg-[color-mix(in_oklab,var(--violet)_14%,transparent)] text-violet" : "border-line text-muted hover:text-text",

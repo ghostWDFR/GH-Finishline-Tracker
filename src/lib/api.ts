@@ -29,6 +29,8 @@ export interface Settings {
   recent_workspaces: string[];
   mcp_port: number;
   mcp_enabled: boolean;
+  /** Access token of the MCP HTTP server; empty until the server is started for the first time. */
+  mcp_token: string;
   /** Theme id, see `lib/themes.ts`. */
   theme: string;
   editor_command: string;
@@ -46,6 +48,8 @@ export interface McpInfo {
   running: boolean;
   port: number;
   url: string;
+  /** Sent by clients as `Authorization: Bearer <token>`; empty until the server is started for the first time. */
+  token: string;
   error: string | null;
   exe: string;
 }
@@ -225,6 +229,8 @@ export const api = {
   wsGit: (action: string, extra?: { message?: string; url?: string }) => invoke<unknown>("ws_git", { action, ...extra }),
   mcpActivity: () => invoke<Activity[]>("mcp_activity"),
   mcpConfigure: (enabled: boolean, port: number) => invoke<McpInfo>("mcp_configure", { enabled, port }),
+  /** Replaces the access token; clients that use the old one are refused from then on. */
+  mcpNewToken: () => invoke<McpInfo>("mcp_new_token"),
   savePreferences: (p: { theme?: string; editorCommand?: string; tasksView?: string; spendingChart?: string }) => invoke<void>("save_preferences", p),
   openInEditor: (path: string) => invoke<void>("open_in_editor", { path }),
   openTerminal: (path: string) => invoke<void>("open_terminal", { path }),

@@ -151,7 +151,8 @@ function AddRepository({ initial, onClose }: { initial: string | null; onClose: 
   const [path, setPath] = useState("");
   const [project, setProject] = useState("__new");
   const [name, setName] = useState("");
-  const [share, setShare] = useState(true);
+  // Read access for agents is never given by default: the owner ticks it.
+  const [share, setShare] = useState(false);
   const [info, setInfo] = useState<{ exists: boolean; is_repo: boolean } | null>(null);
   const [checking, setChecking] = useState(false);
   const open = initial !== null;
@@ -407,7 +408,7 @@ export function RepoCard({ path, projectName, projectId, onRemove, expanded }: {
             {status?.exists && !status.is_repo && <Chip>Not a Git repository</Chip>}
             {!!status?.conflicts && <Chip color="var(--p1)">{status.conflicts} conflicts</Chip>}
           </div>
-          <div className="mt-0.5 truncate font-mono text-xs text-faint selectable" title={hide ? undefined : path}>
+          <div className="mt-0.5 truncate font-mono text-xs text-faint selectable" data-tip={hide ? undefined : path}>
             {path}
           </div>
           {loading ? (
@@ -569,7 +570,7 @@ function SyncStat({ path, status }: { path: string; status: RepoStatus }) {
           ? "Checking…"
           : "Unknown";
   return (
-    <div className="min-w-0" title={error ?? (remote ? `${remote.remote}/${remote.branch}` : "")}>
+    <div className="min-w-0" data-tip={error ?? (remote ? `${remote.remote}/${remote.branch}` : "")}>
       <div className="text-xs text-faint">Sync with {remote ? `${remote.remote}/${remote.branch}` : status.upstream ?? "remote"}</div>
       <div className={clsx("tabular text-md font-semibold", (dirty || commits.warn) && "text-orange", !dirty && remote?.state === "in_sync" && "text-ok")}>{value}</div>
       <div className={clsx("truncate text-2xs", commits.warn ? "text-orange" : "text-faint")}>{checking && remote ? "re-checking…" : commits.text}</div>

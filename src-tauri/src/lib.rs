@@ -90,6 +90,7 @@ pub fn run_app() {
             commands::ws_git,
             commands::mcp_activity,
             commands::mcp_configure,
+            commands::mcp_new_token,
             commands::save_preferences,
             commands::open_in_editor,
             commands::open_terminal,

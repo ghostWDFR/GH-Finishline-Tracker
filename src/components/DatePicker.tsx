@@ -129,7 +129,7 @@ export function DatePicker({
                   <ChevronLeft size={15} />
                 </button>
                 {view === "days" ? (
-                  <button type="button" title="Choose a month" className="flex-1 rounded-md py-1 text-center text-sm font-medium hover:bg-hover" onClick={() => setView("months")}>
+                  <button type="button" data-tip="Choose a month" className="flex-1 rounded-md py-1 text-center text-sm font-medium hover:bg-hover" onClick={() => setView("months")}>
                     {first.toLocaleDateString(LOCALE, { month: "long", year: "numeric" })}
                   </button>
                 ) : (

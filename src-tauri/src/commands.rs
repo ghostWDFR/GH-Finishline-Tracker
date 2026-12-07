@@ -250,6 +250,16 @@ pub async fn mcp_configure(state: S<'_>, enabled: bool, port: u16) -> R<Value> {
     Ok(state.mcp_info())
 }
 
+/// Replaces the access token of the MCP HTTP server. Clients that use the old one are refused.
+#[tauri::command]
+pub async fn mcp_new_token(state: S<'_>) -> R<Value> {
+    let token = crate::settings::new_mcp_token().map_err(err)?;
+    state.settings.write().mcp_token = token;
+    state.save_settings().map_err(err)?;
+    state.inner().restart_mcp().await;
+    Ok(state.mcp_info())
+}
+
 #[tauri::command]
 pub fn save_preferences(state: S, theme: Option<String>, editor_command: Option<String>, tasks_view: Option<String>, spending_chart: Option<String>) -> R<()> {
     {

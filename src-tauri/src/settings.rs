@@ -23,8 +23,12 @@ pub struct Settings {
     pub recent_workspaces: Vec<String>,
     /// Port of the local MCP HTTP endpoint (bound to 127.0.0.1 only).
     pub mcp_port: u16,
-    /// Whether the MCP HTTP endpoint starts with the app.
+    /// Whether the MCP HTTP endpoint starts with the app. Off until the owner starts the server.
     pub mcp_enabled: bool,
+    /// Access token of the MCP HTTP endpoint: a request without it is refused. Empty until the
+    /// server is started for the first time. Kept here, outside the workspace, so it is never
+    /// synced or shown to an agent.
+    pub mcp_token: String,
     /// UI theme preset id, e.g. "dark", "light", "midnight" (the list is in `src/lib/themes.ts`).
     pub theme: String,
     /// Command used to open a repository in an editor, e.g. "code".
@@ -53,7 +57,8 @@ impl Default for Settings {
             workspace: None,
             recent_workspaces: Vec::new(),
             mcp_port: DEFAULT_MCP_PORT,
-            mcp_enabled: true,
+            mcp_enabled: false,
+            mcp_token: String::new(),
             theme: "dark".into(),
             editor_command: "code".into(),
             approved_repos: Vec::new(),
@@ -155,6 +160,13 @@ fn migrate_legacy_in(old: &Path, new: &Path) {
     let _ = std::fs::remove_dir(old);
 }
 
+/// A new access token for the MCP HTTP endpoint: 32 random bytes from the system, as hex.
+pub fn new_mcp_token() -> Result<String> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).map_err(|e| anyhow::anyhow!("the system gave no random bytes for the access token: {e}"))?;
+    Ok(hex::encode(bytes))
+}
+
 pub fn settings_path() -> PathBuf {
     data_dir().join("settings.json")
 }
@@ -210,6 +222,26 @@ mod tests {
         assert!(old.join("notes.txt").is_file());
         assert!(!old.join("webview").exists());
         assert!(!old.join("settings.json").exists());
+    }
+
+    #[test]
+    fn mcp_http_is_off_and_has_no_token_until_started() {
+        let s = Settings::default();
+        assert!(!s.mcp_enabled);
+        assert!(s.mcp_token.is_empty());
+        // A settings file written before the token existed keeps the owner's choice.
+        let old: Settings = serde_json::from_str(r#"{"mcp_enabled":true}"#).unwrap();
+        assert!(old.mcp_enabled);
+        assert!(old.mcp_token.is_empty());
+    }
+
+    #[test]
+    fn mcp_tokens_are_long_and_differ() {
+        let a = new_mcp_token().unwrap();
+        let b = new_mcp_token().unwrap();
+        assert_eq!(a.len(), 64);
+        assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(a, b);
     }
 
     #[test]

@@ -118,6 +118,7 @@ impl AppState {
             "running": running.is_some(),
             "port": running.unwrap_or(s.mcp_port),
             "url": format!("http://127.0.0.1:{}/mcp", running.unwrap_or(s.mcp_port)),
+            "token": s.mcp_token,
             "error": self.mcp_error.lock().clone(),
             "exe": std::env::current_exe().map(|p| crate::fsutil::display(&p)).unwrap_or_default(),
         })
@@ -128,16 +129,30 @@ impl AppState {
             h.stop();
         }
         tokio::time::sleep(Duration::from_millis(80)).await;
-        let (enabled, port) = {
+        let (enabled, port, mut token) = {
             let s = self.settings.read();
-            (s.mcp_enabled, s.mcp_port)
+            (s.mcp_enabled, s.mcp_port, s.mcp_token.clone())
         };
         *self.mcp_error.lock() = None;
         if !enabled {
             return;
         }
+        // The server never runs without a token: the first start creates one.
+        if token.is_empty() {
+            let made = settings::new_mcp_token().and_then(|t| {
+                self.settings.write().mcp_token = t.clone();
+                self.save_settings().map(|_| t)
+            });
+            match made {
+                Ok(t) => token = t,
+                Err(e) => {
+                    *self.mcp_error.lock() = Some(e.to_string());
+                    return;
+                }
+            }
+        }
         let host: Arc<dyn Host> = Arc::new(StateHost(Arc::downgrade(self)));
-        match mcp::http::start(host, port).await {
+        match mcp::http::start(host, port, token).await {
             Ok(h) => *self.mcp.lock() = Some(h),
             Err(e) => *self.mcp_error.lock() = Some(e.to_string()),
         }

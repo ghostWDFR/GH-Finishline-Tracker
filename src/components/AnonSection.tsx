@@ -21,7 +21,7 @@ export function AnonSection({ section, label }: { section: MoneySection; label: 
         role="switch"
         aria-checked={marked}
         onClick={() => (marked ? setConfirm(true) : setAnonymous({ section, hidden: true }))}
-        title={marked ? (anon.on ? "Hidden now — anonymous mode is on" : "Will be hidden when anonymous mode is on") : "Shown in anonymous mode"}
+        data-tip={marked ? (anon.on ? "Hidden now — anonymous mode is on" : "Will be hidden when anonymous mode is on") : "Shown in anonymous mode"}
         className={clsx(
           "flex h-8 items-center gap-2 rounded-lg border px-3 text-xs font-medium transition-colors",
           marked ? "border-[color-mix(in_oklab,var(--violet)_45%,transparent)] bg-[color-mix(in_oklab,var(--violet)_12%,transparent)] text-violet" : "border-line text-muted hover:text-text",

@@ -139,23 +139,26 @@ Edge WebView2 Runtime, which is included in Windows 10 and 11. On Linux it needs
 
 Open **Agents** in the app and copy the address or the ready-made command for your client.
 
-While the app is open, the server listens on `http://127.0.0.1:7419/mcp` (you can change the
-port on the Agents page):
-
-```bash
-claude mcp add --transport http --scope user finishline http://127.0.0.1:7419/mcp
-```
-
-STDIO mode works without the app window:
+The simplest way is STDIO: the client starts the program itself, the app window does not have
+to be open and no server listens anywhere:
 
 ```bash
 claude mcp add --scope user finishline -- "path/to/GH Finishline Tracker" --mcp-stdio
 ```
 
+The HTTP server is off until you press **Start server** on the Agents page. It then listens on
+`http://127.0.0.1:7419/mcp` while the app is open (you can change the port) and answers only
+requests that carry your access token. The Agents page shows the token and puts it into the
+commands it offers:
+
+```bash
+claude mcp add --transport http --scope user finishline http://127.0.0.1:7419/mcp --header "Authorization: Bearer <token>"
+```
+
 For other clients, use a generic `.mcp.json`:
 
 ```json
-{ "mcpServers": { "finishline": { "type": "http", "url": "http://127.0.0.1:7419/mcp" } } }
+{ "mcpServers": { "finishline": { "type": "http", "url": "http://127.0.0.1:7419/mcp", "headers": { "Authorization": "Bearer <token>" } } } }
 ```
 
 ### What agents can and cannot do
@@ -163,9 +166,9 @@ For other clients, use a generic `.mcp.json`:
 | | |
 |---|---|
 | **Workspace records** | Agents create and edit them through validated tools, with the same safe writes as the app. |
-| **Repositories** | Read-only, and only after you link a repository to a project and switch on **Agents: read-only** for it. Agents cannot grant themselves access. |
+| **Repositories** | Read-only, and only after you link a repository to a project and switch on **Agents: read-only** for it. Nothing is shared by default, and agents cannot grant themselves access. |
 | **Secrets** | `.git` internals, `.env` files, keys and credentials are never returned. |
-| **Network** | The server binds to `127.0.0.1` only and rejects requests from other origins. |
+| **Network** | The HTTP server is off by default. When you start it, it binds to `127.0.0.1` only, asks for your access token and rejects requests from other origins. |
 
 ## Command line
 

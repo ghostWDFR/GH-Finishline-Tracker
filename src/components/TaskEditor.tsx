@@ -145,7 +145,7 @@ function TaskPanelBody({ id }: { id: string }) {
               <button
                 role="radio"
                 aria-checked={!color}
-                title="Default card"
+                data-tip="Default card"
                 aria-label="Default card"
                 onClick={() => color && patch(id, { color: null })}
                 className={clsx("grid size-6 place-items-center rounded-full border text-faint transition-colors hover:text-text", !color ? "border-text text-text" : "border-line")}
@@ -157,7 +157,7 @@ function TaskPanelBody({ id }: { id: string }) {
                   key={c}
                   role="radio"
                   aria-checked={color === c}
-                  title={taskColorLabel[c]}
+                  data-tip={taskColorLabel[c]}
                   aria-label={taskColorLabel[c]}
                   onClick={() => color !== c && patch(id, { color: c })}
                   className={clsx("size-6 rounded-full border-2 transition-transform hover:scale-110", color === c ? "border-text" : "border-transparent")}

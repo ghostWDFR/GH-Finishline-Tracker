@@ -38,6 +38,8 @@ notify-debouncer-mini = "0.7"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "io-std", "io-util", "time"] }
 axum = "0.8"
 parking_lot = "0.12"
+# Random bytes from the system for the access token of the MCP HTTP server.
+getrandom = "0.3"
 # Updates: HTTPS client and the two archive formats of the release files.
 ureq = { version = "2", default-features = false, features = ["tls"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }

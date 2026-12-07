@@ -6,6 +6,7 @@ import { NAV, Sidebar, TitleBar, Toasts, hiddenSections } from "./components/She
 import { Palette } from "./components/Palette";
 import { QuickTask, TaskPanel } from "./components/TaskEditor";
 import { Spinner } from "./components/ui";
+import { Tooltips } from "./components/Tooltip";
 import { Dashboard } from "./views/Dashboard";
 import { Tasks } from "./views/Tasks";
 import { ProjectDetail, Projects } from "./views/Projects";
@@ -118,6 +119,7 @@ export default function App() {
         </>
       )}
       <Toasts />
+      <Tooltips />
     </div>
   );
 }

@@ -26,7 +26,7 @@ export function UpdateButton() {
       <button
         className={clsx(PILL, PILL_HOVER)}
         onClick={download}
-        title={release?.asset ? `Download version ${latest}${size ? ` (${megabytes(size)})` : ""}` : `Open the page of version ${latest}`}
+        data-tip={release?.asset ? `Download version ${latest}${size ? ` (${megabytes(size)})` : ""}` : `Open the page of version ${latest}`}
       >
         <Download size={14} />
         Update to {latest}
@@ -45,7 +45,7 @@ export function UpdateButton() {
     );
   } else if (phase === "ready") {
     button = (
-      <button className={clsx(PILL, PILL_HOVER)} onClick={() => setAsking(true)} title={`Version ${latest} is downloaded`}>
+      <button className={clsx(PILL, PILL_HOVER)} onClick={() => setAsking(true)} data-tip={`Version ${latest} is downloaded`}>
         <RotateCw size={14} />
         Restart to update
       </button>
@@ -57,7 +57,7 @@ export function UpdateButton() {
         className="grid size-8 place-items-center rounded-md text-muted hover:bg-hover hover:text-text disabled:hover:bg-transparent"
         onClick={check}
         disabled={checking}
-        title={checking ? "Checking for updates…" : "Check for updates"}
+        data-tip={checking ? "Checking for updates…" : "Check for updates"}
         aria-label="Check for updates"
       >
         <RefreshCw size={15} className={clsx(checking && "motion-safe:animate-spin")} />
