@@ -1,6 +1,6 @@
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect } from "react";
-import { useStore } from "./lib/store";
+import { useStore, type Route } from "./lib/store";
 import { digitOf, isLetter, isSlash } from "./lib/keys";
 import { NAV, Sidebar, TitleBar, Toasts, hiddenSections } from "./components/Shell";
 import { Palette } from "./components/Palette";
@@ -102,7 +102,7 @@ export default function App() {
                   exit={{ opacity: 0, y: -4, transition: { duration: 0.1 } }}
                   transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
                 >
-                  <Screen />
+                  <Screen route={route} />
                 </motion.div>
               </AnimatePresence>
             </main>
@@ -121,8 +121,12 @@ export default function App() {
   );
 }
 
-function Screen() {
-  const route = useStore((s) => s.route);
+/**
+ * The page of a route. The route comes from the parent and is not read from the store here:
+ * while a page fades out it must keep showing its own route. Reading the store would switch the
+ * leaving page to the new one at once, so the new page appeared, faded out and faded in again.
+ */
+function Screen({ route }: { route: Route }) {
   switch (route.view) {
     case "dashboard":
       return <Dashboard />;

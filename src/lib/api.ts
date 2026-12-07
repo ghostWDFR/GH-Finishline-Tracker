@@ -58,6 +58,18 @@ export interface AppInfo {
   version: string;
 }
 
+/** Result of "Check for updates". */
+export interface UpdateInfo {
+  current: string;
+  latest: string;
+  /** The latest release is newer than this program. */
+  available: boolean;
+  /** Page of the release in the browser. */
+  page_url: string;
+  /** The file for this system; `null` when the release has no build for it. */
+  asset: { name: string; size: number } | null;
+}
+
 export interface Activity {
   time: string;
   tool: string;
@@ -217,6 +229,12 @@ export const api = {
   openInEditor: (path: string) => invoke<void>("open_in_editor", { path }),
   openTerminal: (path: string) => invoke<void>("open_terminal", { path }),
   setAnonymous: (p: { enabled?: boolean; project?: string; section?: string; hidden?: boolean }) => invoke<Settings>("set_anonymous", p),
+  /** Asks GitHub for the latest release. The only network call besides Git remotes; runs on a click. */
+  checkUpdate: () => invoke<UpdateInfo>("check_update"),
+  /** Downloads the found release next to the program; progress comes as `update://progress` events. */
+  downloadUpdate: () => invoke<void>("download_update"),
+  /** Replaces the program file with the downloaded version and restarts. */
+  installUpdate: () => invoke<void>("install_update"),
   importObsidian: (source: string, shareRepos: boolean) =>
     invoke<{ projects: string[]; reports: string[]; skipped: string[]; repositories: string[] }>("import_obsidian", { source, shareRepos }),
 };

@@ -115,7 +115,8 @@ Sepia and Blossom.
 | **Your edits survive** | The app changes frontmatter key by key. Unknown fields, comments and the Markdown body stay exactly as you wrote them. |
 | **Safe writes** | Every write is atomic, and the app refuses to overwrite a file that changed since it was read. |
 | **Portable** | Settings live in a `gh-finishline-data` folder next to the program. Nothing is written to AppData, and no browser cache is kept between runs. |
-| **Offline** | The only network calls are Git remotes that you trigger yourself. |
+| **Offline** | The only network calls are the ones you start yourself: Git remotes and the update check. |
+| **Updates itself** | The button in the title bar checks for a new version, downloads it into a `download` folder next to the program and replaces the program when you restart. Nothing is checked in the background. |
 
 ## Install
 

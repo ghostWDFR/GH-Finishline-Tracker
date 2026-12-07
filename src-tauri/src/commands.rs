@@ -448,3 +448,43 @@ mod launch_tests {
         assert_eq!(terminal_candidates("/w", "linux", Some(" "))[0].0, "x-terminal-emulator");
     }
 }
+
+// ---------------------------------------------------------------- updates
+
+/// Update errors keep their cause: "Cannot write to <folder>: access denied".
+fn update_err(e: anyhow::Error) -> String {
+    format!("{e:#}")
+}
+
+/// Asks GitHub for the latest release. Runs only when the owner presses the button.
+#[tauri::command]
+pub async fn check_update() -> R<crate::update::Release> {
+    tauri::async_runtime::spawn_blocking(crate::update::check).await.map_err(err)?.map_err(update_err)
+}
+
+/// Downloads the release found by the last check into the `download` folder next to the
+/// program and reports progress as `update://progress` events.
+#[tauri::command]
+pub async fn download_update(app: tauri::AppHandle) -> R<()> {
+    use tauri::Emitter;
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut last = std::time::Instant::now();
+        crate::update::download_found(|done, total| {
+            if done == total || last.elapsed().as_millis() >= 100 {
+                last = std::time::Instant::now();
+                let _ = app.emit("update://progress", json!({"done": done, "total": total}));
+            }
+        })
+    })
+    .await
+    .map_err(err)?
+    .map_err(update_err)
+}
+
+/// Replaces the program file with the downloaded version and restarts the app.
+#[tauri::command]
+pub fn install_update(app: tauri::AppHandle) -> R<()> {
+    crate::update::install().map_err(update_err)?;
+    app.exit(0);
+    Ok(())
+}

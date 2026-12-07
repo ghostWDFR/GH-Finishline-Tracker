@@ -13,6 +13,7 @@ pub mod repo;
 pub mod schema;
 pub mod settings;
 pub mod state;
+pub mod update;
 pub mod workspace;
 
 use std::path::PathBuf;
@@ -21,6 +22,8 @@ use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 pub fn run_app() {
     // Before the state loads settings: pick up settings from the v0.1.0 data folder.
     settings::migrate_legacy();
+    // Leftovers of an installed update: the previous program file and the downloaded archive.
+    update::cleanup();
     let state = state::AppState::new();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -92,12 +95,17 @@ pub fn run_app() {
             commands::open_terminal,
             commands::import_obsidian,
             commands::set_anonymous,
+            commands::check_update,
+            commands::download_update,
+            commands::install_update,
         ])
         .build(tauri::generate_context!())
         .expect("error while building GH Finishline Tracker")
         .run(|_app, event| {
             if let tauri::RunEvent::Exit = event {
                 settings::cleanup_webview_dir();
+                // After the webview folder is gone, so the new version does not lose its own.
+                update::relaunch_if_updated();
             }
         });
 }

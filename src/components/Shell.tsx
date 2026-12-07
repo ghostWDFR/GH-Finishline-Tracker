@@ -32,6 +32,7 @@ import { findTheme, nextTheme } from "../lib/themes";
 import { useRecords, useStore, type View } from "../lib/store";
 import { isOpenTask, isOverdue, priorityColor, sortProjects, str, title } from "../lib/meta";
 import { Button, Dot, Kbd, Modal, spring } from "./ui";
+import { UpdateButton } from "./UpdateButton";
 
 const win = getCurrentWindow();
 
@@ -72,6 +73,7 @@ export function TitleBar() {
             </motion.span>
           )}
         </AnimatePresence>
+        <UpdateButton />
         <button
           className="grid size-8 place-items-center rounded-md text-muted hover:bg-hover hover:text-text"
           onClick={() => setTheme(nextTheme(theme.id).id)}
