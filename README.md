@@ -13,7 +13,8 @@ AI agents work with them through a local MCP server.
 [Download](https://github.com/ghostWDFR/GH-Finishline-Tracker/releases) ·
 [Features](#features) ·
 [Connect an agent](#connect-an-ai-agent) ·
-[Build from source](#build-from-source)
+[Build from source](#build-from-source) ·
+[Discord](https://discord.com/invite/Yb9h4XGbWN)
 
 <br>
 
@@ -215,6 +216,15 @@ src-tauri/     Rust core (Tauri 2)
 ```
 
 </details>
+
+## Community
+
+The author also runs GH Games, a game development studio. Its Discord server is one more place
+to say hello and see what else we make: [join the community](https://discord.com/invite/Yb9h4XGbWN).
+
+Found a bug? [Open an issue](https://github.com/ghostWDFR/GH-Finishline-Tracker/issues), so it
+does not get lost in chat. If the program helps you, you can
+[support it on itch.io](https://ghostwdfr.itch.io/gh-finishline-tracker).
 
 ## License
 

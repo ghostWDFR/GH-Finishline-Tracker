@@ -183,6 +183,8 @@ function Lane({ p, i, openTasks }: { p: RecordT; i: number; openTasks: number })
           animate={{ width: `${progress}%` }}
           transition={{ type: "spring", stiffness: 70, damping: 18, delay }}
         />
+        {/* The finish flag is drawn before the marker, so a marker that reaches it stays on top. */}
+        <div className="checker absolute right-0 top-1/2 h-6 w-[6px] -translate-y-1/2 rounded-[1px]" />
         <motion.div
           className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2"
           initial={{ left: "0%" }}
@@ -196,7 +198,6 @@ function Lane({ p, i, openTasks }: { p: RecordT; i: number; openTasks: number })
             {progress}
           </div>
         </motion.div>
-        <div className="checker absolute right-0 top-1/2 h-6 w-[6px] -translate-y-1/2 rounded-[1px]" />
       </div>
 
       <div className="flex items-center justify-end gap-3 pl-5 text-xs">
