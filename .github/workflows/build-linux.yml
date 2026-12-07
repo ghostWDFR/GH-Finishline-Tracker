@@ -1,0 +1,69 @@
+name: Build for Linux
+
+# Runs only when started by hand: Actions tab -> Build for Linux -> Run workflow.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # An older Ubuntu, so the binary also starts on distributions with an older glibc.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
+            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Check types
+        run: pnpm typecheck
+
+      - name: Run Rust tests
+        # Tests have only been run on Windows so far. A failure here is reported but does not
+        # stop the build, so there is still a binary to try.
+        continue-on-error: true
+        working-directory: src-tauri
+        run: cargo test
+
+      - name: Build
+        run: pnpm tauri build --no-bundle
+
+      - name: Pack
+        run: |
+          mkdir -p out/gh-finishline-tracker
+          cp "src-tauri/target/release/GH Finishline Tracker" out/gh-finishline-tracker/gh-finishline-tracker
+          cp LICENSE out/gh-finishline-tracker/
+          chmod +x out/gh-finishline-tracker/gh-finishline-tracker
+          tar -C out -czf gh-finishline-tracker-linux-x64.tar.gz gh-finishline-tracker
+          sha256sum gh-finishline-tracker-linux-x64.tar.gz
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gh-finishline-tracker-linux-x64
+          path: gh-finishline-tracker-linux-x64.tar.gz
+          retention-days: 14
+          if-no-files-found: error
