@@ -6,6 +6,7 @@ import {
   Bot,
   CreditCard,
   Wallet,
+  Receipt,
   FileText,
   FolderKanban,
   GitBranch,
@@ -187,12 +188,31 @@ const NAV: { view: View; label: string; icon: ReactNode; key: string }[] = [
   { view: "repositories", label: "Repositories", icon: <GitBranch size={16} />, key: "4" },
   { view: "subscriptions", label: "Subscriptions", icon: <CreditCard size={16} />, key: "5" },
   { view: "income", label: "Income", icon: <Wallet size={16} />, key: "6" },
-  { view: "docs", label: "Documentation", icon: <BookOpen size={16} />, key: "7" },
-  { view: "reports", label: "Reports", icon: <FileText size={16} />, key: "8" },
-  { view: "agents", label: "Agents", icon: <Bot size={16} />, key: "9" },
+  { view: "expenses", label: "Expenses", icon: <Receipt size={16} />, key: "7" },
+  { view: "docs", label: "Documentation", icon: <BookOpen size={16} />, key: "8" },
+  { view: "reports", label: "Reports", icon: <FileText size={16} />, key: "9" },
+  { view: "agents", label: "Agents", icon: <Bot size={16} />, key: "0" },
 ];
 
 export { NAV };
+
+/** The dashboard is the start page and always stays in the sidebar. */
+export const canHide = (view: View) => view !== "dashboard";
+
+/** Sections the owner hid from the sidebar: `hidden_sections` in workspace.md. */
+export function hiddenSections(config: Record<string, unknown> | undefined): Set<string> {
+  const list = config?.hidden_sections;
+  return new Set(Array.isArray(list) ? list.map(String).filter((v) => v !== "dashboard") : []);
+}
+
+/** The sidebar sections of this workspace, without the hidden ones. */
+export function useNav() {
+  const config = useStore((s) => s.snap?.config);
+  return useMemo(() => {
+    const hidden = hiddenSections(config);
+    return NAV.filter((n) => !hidden.has(n.view));
+  }, [config]);
+}
 
 /** Element inside the sidebar that hosts drop areas rendered by the task board. */
 export const SIDEBAR_DROP_ID = "sidebar-drop-areas";
@@ -207,6 +227,7 @@ export function Sidebar() {
   const activity = useStore((s) => s.activity);
   const recentAgent = activity[0] && Date.now() - Date.parse(activity[0].time) < 60_000;
   const anon = useAnon();
+  const nav = useNav();
 
   const counts = useMemo(() => {
     const open = tasks.filter(isOpenTask);
@@ -232,33 +253,40 @@ export function Sidebar() {
         </button>
       </div>
       <div className="mt-3 flex flex-col gap-px px-2">
-        {NAV.map((n) => {
-          const active = route.view === n.view || (n.view === "projects" && route.view === "project");
-          return (
-            <button
-              key={n.view}
-              onClick={() => go({ view: n.view })}
-              className={clsx(
-                "relative flex h-8 items-center gap-2.5 rounded-lg px-2.5 text-sm transition-colors",
-                active ? "text-text" : "text-muted hover:text-text hover:bg-hover/60",
-              )}
-            >
-              {active && <motion.span layoutId="nav-active" className="absolute inset-0 rounded-lg bg-raised border border-line" transition={spring} />}
-              <span className="relative">{n.icon}</span>
-              <span className="relative flex-1 text-left">{n.label}</span>
-              {n.view === "tasks" && counts.tasks > 0 && (
-                <span className={clsx("relative tabular text-xs", counts.overdue ? "text-p1" : "text-faint")}>
-                  {counts.overdue ? `${counts.overdue} late` : counts.tasks}
-                </span>
-              )}
-              {n.view === "agents" && (
-                <span className="relative">
-                  <Dot color={mcp?.running ? "var(--ok)" : "var(--faint)"} pulse={!!recentAgent} />
-                </span>
-              )}
-            </button>
-          );
-        })}
+        {/* A section switched off or on in Settings folds out of the list or back into it. */}
+        <AnimatePresence initial={false}>
+          {nav.map((n) => {
+            const active = route.view === n.view || (n.view === "projects" && route.view === "project");
+            return (
+              <motion.button
+                key={n.view}
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: 32, opacity: 1 }}
+                exit={{ height: 0, opacity: 0 }}
+                transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                onClick={() => go({ view: n.view })}
+                className={clsx(
+                  "relative flex shrink-0 items-center gap-2.5 overflow-hidden rounded-lg px-2.5 text-sm transition-colors",
+                  active ? "text-text" : "text-muted hover:text-text hover:bg-hover/60",
+                )}
+              >
+                {active && <motion.span layoutId="nav-active" className="absolute inset-0 rounded-lg bg-raised border border-line" transition={spring} />}
+                <span className="relative">{n.icon}</span>
+                <span className="relative flex-1 text-left">{n.label}</span>
+                {n.view === "tasks" && counts.tasks > 0 && (
+                  <span className={clsx("relative tabular text-xs", counts.overdue ? "text-p1" : "text-faint")}>
+                    {counts.overdue ? `${counts.overdue} late` : counts.tasks}
+                  </span>
+                )}
+                {n.view === "agents" && (
+                  <span className="relative">
+                    <Dot color={mcp?.running ? "var(--ok)" : "var(--faint)"} pulse={!!recentAgent} />
+                  </span>
+                )}
+              </motion.button>
+            );
+          })}
+        </AnimatePresence>
       </div>
 
       <div className="mt-5 flex items-center justify-between px-5 pb-1.5">

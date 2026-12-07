@@ -8,7 +8,7 @@ import { api, type SearchHit } from "../lib/api";
 import { title, str, statusColor } from "../lib/meta";
 import { nextTheme } from "../lib/themes";
 import { useRecords, useStore } from "../lib/store";
-import { NAV } from "./Shell";
+import { useNav } from "./Shell";
 import { Dot, Kbd, spring } from "./ui";
 
 export function Palette() {
@@ -21,6 +21,7 @@ export function Palette() {
   const next = nextTheme(useStore((s) => s.info?.settings.theme));
   const records = useRecords();
   const anon = useAnon();
+  const nav = useNav();
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<SearchHit[]>([]);
 
@@ -51,6 +52,7 @@ export function Palette() {
       edit(id);
     } else if (type === "subscription") go({ view: "subscriptions" });
     else if (type === "income") go({ view: "income" });
+    else if (type === "expense") go({ view: "expenses" });
     else if (type === "report") go({ view: "reports", id });
     else if (project) go({ view: "docs", id });
     else go({ view: "docs", id });
@@ -122,7 +124,7 @@ export function Palette() {
                     <Item value="theme" onSelect={() => (setOpen(false), setTheme(next.id))}>
                       <Moon size={15} className="text-muted" /> <span className="flex-1">Switch theme to {next.label}</span>
                     </Item>
-                    {NAV.map((n) => (
+                    {nav.map((n) => (
                       <Item key={n.view} value={`go-${n.view}`} onSelect={() => (setOpen(false), go({ view: n.view }))}>
                         <span className="text-muted">{n.icon}</span> <span className="flex-1">Go to {n.label}</span> <Kbd>Ctrl {n.key}</Kbd>
                       </Item>

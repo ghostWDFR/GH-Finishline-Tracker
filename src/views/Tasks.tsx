@@ -41,7 +41,7 @@ import {
   taskRank,
   title,
   today,
-  LOCALE, plural } from "../lib/meta";
+  LOCALE, plural, taskCardStyle, taskColor } from "../lib/meta";
 import { useRecords, useStore } from "../lib/store";
 import { anonCls, useAnon } from "../lib/anon";
 import { Button, Chip, Empty, IconButton, Modal, PageHeader, Segmented, Select, SpaceHint, spring, useSpaceToConfirm } from "../components/ui";
@@ -582,14 +582,18 @@ function Card({ t, project, lifted }: { t: RecordT; project?: string; lifted?: b
   const tags = list(t, "tags");
   const done = str(t, "status") === "done";
   const hide = useAnon().hidden(t.project);
+  const paint = taskCardStyle(t) || undefined;
   return (
     <div
       data-card
       onClick={() => edit(t.id)}
+      // A painted card keeps its colour in every column; the accent border of a held or open
+      // card still wins over the colour's own border.
+      style={paint && { background: paint.background, ...(lifted || selected ? {} : { borderColor: paint.borderColor }) }}
       className={clsx(
         "group relative rounded-xl border bg-surface px-3 py-2.5 transition-[border-color,box-shadow,background,filter] duration-150",
         anonCls(hide),
-        lifted ? "border-accent shadow-[var(--shadow-pop)]" : "border-line hover:border-faint shadow-[var(--shadow)]",
+        lifted ? "border-accent shadow-[var(--shadow-pop)]" : paint ? "shadow-[var(--shadow)] hover:brightness-110" : "border-line hover:border-faint shadow-[var(--shadow)]",
         selected && "border-accent",
       )}
     >
@@ -679,6 +683,7 @@ function ListView({ tasks, projectName, showProject }: { tasks: RecordT[]; proje
                     <span className="block h-5 w-[3px] rounded-full" style={{ background: priorityColor[prio] }} />
                   </td>
                   <td className="px-3 py-2">
+                    {taskColor[str(t, "color")] && <span className="mr-2 inline-block size-2 rounded-full align-middle" style={{ background: taskColor[str(t, "color")] }} />}
                     <button className={clsx("text-left hover:text-accent", status === "done" && "text-muted line-through")} onClick={() => edit(t.id)}>
                       {title(t)}
                     </button>

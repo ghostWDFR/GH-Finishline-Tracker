@@ -1,4 +1,4 @@
-//! Subscription math. Amounts in different currencies are never added together unless the
+//! Subscription, income and expense math. Amounts in different currencies are never added together unless the
 //! workspace defines an explicit exchange rate (`exchange_rates` in workspace.md).
 
 use crate::workspace::Record;
@@ -365,6 +365,19 @@ pub fn spend_between(records: &[Record], config: &Map<String, Value>, from: Naiv
 /// Money received between two dates (inclusive): per currency, category, source and month.
 /// Each entry is converted at the exchange rate valid on the day it was received.
 pub fn income_between(records: &[Record], config: &Map<String, Value>, from: NaiveDate, to: NaiveDate) -> Value {
+    entries_between(records, config, "income", "received", from, to)
+}
+
+/// One-off payments made between two dates (inclusive), in the same shape as `income_between`.
+/// Each entry is converted at the exchange rate valid on the day it was paid. Subscriptions are
+/// not part of it: their payments come from `spend_between`.
+pub fn expenses_between(records: &[Record], config: &Map<String, Value>, from: NaiveDate, to: NaiveDate) -> Value {
+    entries_between(records, config, "expense", "paid", from, to)
+}
+
+/// Dated money entries of one record type (`income` by `received`, `expense` by `paid`), summed
+/// per currency, category, title and month.
+fn entries_between(records: &[Record], config: &Map<String, Value>, kind: &str, date_key: &str, from: NaiveDate, to: NaiveDate) -> Value {
     let fx = Rates::of(config);
     // currency -> (amount, converted amount, entries)
     type Sums = BTreeMap<String, (f64, f64, usize)>;
@@ -385,8 +398,8 @@ pub fn income_between(records: &[Record], config: &Map<String, Value>, from: Nai
         m = d.checked_add_months(chrono::Months::new(1));
         guard += 1;
     }
-    for r in records.iter().filter(|r| r.kind == "income") {
-        let Some(day) = field_date(r, "received") else {
+    for r in records.iter().filter(|r| r.kind == kind) {
+        let Some(day) = field_date(r, date_key) else {
             // Without a date the entry cannot be placed in any period; say so instead of guessing.
             undated.push(json!({"id": r.id, "title": r.title()}));
             continue;
@@ -780,6 +793,43 @@ mod tests {
         assert_eq!(s["by_source"][1]["source"], "Salary");
         assert_eq!(s["by_source"][1]["entries"], 2);
         assert_eq!(s["by_category"][0]["category"], "Freelance");
+    }
+
+    #[test]
+    fn expenses_for_a_period() {
+        let expense = |title: &str, amount: f64, cur: &str, paid: &str, category: &str| {
+            let mut r = income(title, amount, cur, paid, category);
+            r.kind = "expense".into();
+            r.id = format!("expense-{paid}-{title}");
+            r.fm.remove("received");
+            r.fm.insert("type".into(), json!("expense"));
+            r.fm.insert("paid".into(), json!(paid));
+            r
+        };
+        let mut undated = expense("Cable", 5.0, "USD", "2021-01-01", "Hardware");
+        undated.fm.remove("paid");
+        let rs = vec![
+            expense("Laptop", 1200.0, "USD", "2021-01-15", "Hardware"),
+            expense("Icons", 40.0, "EUR", "2021-02-03", "Assets"),
+            expense("Monitor", 300.0, "USD", "2021-02-20", "Hardware"),
+            expense("Desk", 250.0, "USD", "2021-05-01", "Hardware"), // outside the range
+            undated,
+            income("Salary", 1000.0, "USD", "2021-01-05", "Salary"), // not an expense
+            with(sub(10.0, "USD", "monthly", "2021-01-05"), json!({"started": "2021-01-05"})), // counted by spend_between
+        ];
+        let s = expenses_between(&rs, &Map::new(), d("2021-01-01"), d("2021-03-31"));
+        assert_eq!(s["entries"], 3);
+        assert!(s["total"].is_null());
+        assert_eq!(s["missing_rates"][0], "EUR");
+        assert_eq!(s["undated"][0]["title"], "Cable");
+        let cfg = json!({"base_currency": "USD", "exchange_rates": {"EUR": 1.5}}).as_object().unwrap().clone();
+        let s = expenses_between(&rs, &cfg, d("2021-01-01"), d("2021-03-31"));
+        assert_eq!(s["total"]["amount"], 1560.0);
+        assert_eq!(s["by_month"][1]["total"]["amount"], 360.0);
+        assert_eq!(s["by_category"][1]["category"], "Hardware");
+        assert_eq!(s["by_category"][1]["total"]["amount"], 1500.0);
+        // Income is untouched by expenses.
+        assert_eq!(income_between(&rs, &cfg, d("2021-01-01"), d("2021-03-31"))["total"]["amount"], 1000.0);
     }
 
     #[test]

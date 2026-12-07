@@ -2,7 +2,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { useEffect } from "react";
 import { useStore } from "./lib/store";
 import { digitOf, isLetter, isSlash } from "./lib/keys";
-import { NAV, Sidebar, TitleBar, Toasts } from "./components/Shell";
+import { NAV, Sidebar, TitleBar, Toasts, hiddenSections } from "./components/Shell";
 import { Palette } from "./components/Palette";
 import { QuickTask, TaskPanel } from "./components/TaskEditor";
 import { Spinner } from "./components/ui";
@@ -12,6 +12,7 @@ import { ProjectDetail, Projects } from "./views/Projects";
 import { Repositories } from "./views/Repositories";
 import { Subscriptions } from "./views/Subscriptions";
 import { Income } from "./views/Income";
+import { Expenses } from "./views/Expenses";
 import { Docs } from "./views/Docs";
 import { Reports } from "./views/Reports";
 import { Agents } from "./views/Agents";
@@ -39,9 +40,12 @@ export default function App() {
       } else if (e.ctrlKey && isLetter(e, "n") && s.snap) {
         e.preventDefault();
         s.openQuickTask();
-      } else if (e.ctrlKey && (digit = digitOf(e)) !== null && digit >= 1 && digit <= NAV.length && s.snap) {
+      } else if (e.ctrlKey && (digit = digitOf(e)) !== null && s.snap) {
+        // Each section keeps its own number; a section hidden from the sidebar does not answer.
+        const section = NAV.find((n) => n.key === String(digit));
+        if (!section || hiddenSections(s.snap.config).has(section.view)) return;
         e.preventDefault();
-        s.go({ view: NAV[digit - 1].view });
+        s.go({ view: section.view });
       } else if (!typing && !e.ctrlKey && !e.altKey && isSlash(e) && s.snap) {
         e.preventDefault();
         s.setPalette(true);
@@ -134,6 +138,8 @@ function Screen() {
       return <Subscriptions />;
     case "income":
       return <Income />;
+    case "expenses":
+      return <Expenses />;
     case "docs":
       return <Docs initialId={route.id} />;
     case "reports":

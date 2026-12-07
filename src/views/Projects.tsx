@@ -22,8 +22,7 @@ import {
   statusColor,
   statusLabel,
   str,
-  title,
-} from "../lib/meta";
+  title, repoNamesWithout } from "../lib/meta";
 import { useRecord, useRecords, useStore } from "../lib/store";
 import { useAnon } from "../lib/anon";
 import { isLetter } from "../lib/keys";
@@ -545,6 +544,8 @@ function ProjectRepos({ p }: { p: RecordT }) {
     if (str(p, "repository") === r) changes.repository = null;
     if (str(p, "path") === r) changes.path = null;
     if ((changes.repositories as string[]).length === 0) changes.repositories = null;
+    // Its display name goes with it.
+    if (p.fm.repository_names) changes.repository_names = repoNamesWithout(p, r);
     await patch(p.id, changes);
   };
   return (

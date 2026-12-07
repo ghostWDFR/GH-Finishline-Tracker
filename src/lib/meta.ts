@@ -154,6 +154,54 @@ export function normRepo(p: string): string {
   return p.trim().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
 }
 
+/**
+ * What a linked repository is called on screen: the name the owner gave it, otherwise the
+ * project's name, or the folder's name when the project has several repositories. Worked out by
+ * the core (`repository_labels`), so the app and agents always see the same name.
+ */
+export function repoLabel(p: RecordT, path: string): string {
+  const labels = (p.computed.repository_labels as Record<string, string> | undefined) ?? {};
+  const key = Object.keys(labels).find((k) => normRepo(k) === normRepo(path));
+  return (key && labels[key]) || title(p);
+}
+
+/** The name the owner gave to a repository, or "" when it is shown by a fallback name. */
+export function repoCustomName(p: RecordT, path: string): string {
+  const names = (p.fm.repository_names as Record<string, unknown> | undefined) ?? {};
+  const key = Object.keys(names).find((k) => normRepo(k) === normRepo(path));
+  return key && typeof names[key] === "string" ? (names[key] as string).trim() : "";
+}
+
+/** `repository_names` of a project without the entry for `path`; null when nothing is left. */
+export function repoNamesWithout(p: RecordT, path: string): Record<string, unknown> | null {
+  const names = (p.fm.repository_names as Record<string, unknown> | undefined) ?? {};
+  const rest = Object.fromEntries(Object.entries(names).filter(([k]) => normRepo(k) !== normRepo(path)));
+  return Object.keys(rest).length ? rest : null;
+}
+
+/**
+ * Preset colours of a task card (`color` in the task file). Each is a colour of the current
+ * theme, so a card stays readable in every theme. The names are fixed by the schema.
+ */
+export const TASK_COLORS = ["red", "orange", "yellow", "green", "blue", "violet", "gray"] as const;
+export const taskColor: Record<string, string> = {
+  red: "var(--p1)",
+  orange: "var(--orange)",
+  yellow: "var(--accent)",
+  green: "var(--ok)",
+  blue: "var(--p3)",
+  violet: "var(--violet)",
+  gray: "var(--p4)",
+};
+export const taskColorLabel: Record<string, string> = { red: "Red", orange: "Orange", yellow: "Yellow", green: "Green", blue: "Blue", violet: "Violet", gray: "Gray" };
+
+/** Background and border of a painted task card: the colour mixed into the card's own surface. */
+export function taskCardStyle(t: RecordT | undefined): { background: string; borderColor: string } | undefined {
+  const c = taskColor[str(t, "color")];
+  if (!c) return undefined;
+  return { background: `color-mix(in oklab, ${c} 17%, var(--surface))`, borderColor: `color-mix(in oklab, ${c} 42%, var(--line))` };
+}
+
 export function sortProjects(ps: RecordT[]): RecordT[] {
   return [...ps].sort((a, b) => {
     const pa = str(a, "priority") || "P9";

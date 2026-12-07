@@ -4,7 +4,7 @@ import clsx from "clsx";
 import { Check, Copy, PenLine, Eye, ShieldCheck, Radio } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, errorText } from "../lib/api";
-import { normRepo, projectRepos, title } from "../lib/meta";
+import { normRepo, projectRepos, repoLabel } from "../lib/meta";
 import { useRecords, useStore } from "../lib/store";
 import { Button, Dot, Label, PageHeader, Panel, Segmented, spring } from "../components/ui";
 
@@ -197,7 +197,7 @@ export function Agents() {
                   return (
                     <li key={p.id + r} className="flex items-center gap-2 text-sm">
                       <ShieldCheck size={14} className={ok ? "text-ok" : "text-faint"} />
-                      <span className={clsx("truncate", !ok && "text-faint", anon.cls(p.id))}>{title(p)}</span>
+                      <span className={clsx("truncate", !ok && "text-faint", anon.cls(p.id))}>{repoLabel(p, r)}</span>
                       <span className="ml-auto text-xs text-faint">{ok ? "read-only" : "hidden"}</span>
                     </li>
                   );
@@ -254,11 +254,13 @@ const TOOL_GROUPS: { name: string; tools: [string, boolean][] }[] = [
   { name: "Tasks", tools: [["list_tasks", false], ["get_task", false], ["create_task", true], ["update_task", true], ["move_task", true], ["archive_task", true]] },
   { name: "Subscriptions", tools: [["list_subscriptions", false], ["get_subscription_summary", false], ["get_subscription_spending", false], ["create_subscription", true], ["update_subscription", true]] },
   { name: "Income", tools: [["list_income", false], ["get_income_summary", false], ["create_income", true], ["update_income", true]] },
+  { name: "Expenses", tools: [["list_expenses", false], ["get_expense_summary", false], ["create_expense", true], ["update_expense", true]] },
   { name: "Documentation", tools: [["search_documentation", false], ["read_document", false], ["list_project_documents", false]] },
   {
     name: "Repositories",
     tools: [
       ["link_repository", true],
+      ["rename_repository", true],
       ["list_repositories", false],
       ["get_repository_status", false],
       ["get_recent_commits", false],

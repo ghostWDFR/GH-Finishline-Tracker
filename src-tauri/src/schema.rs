@@ -14,6 +14,11 @@ pub const COMPLEXITIES: &[&str] = &["low", "medium", "high", "very-high", "unkno
 
 pub const TASK_STATUSES: &[&str] = &["backlog", "todo", "in_progress", "blocked", "review", "done", "archived"];
 pub const TASK_PRIORITIES: &[&str] = &["critical", "high", "medium", "low", "someday"];
+/// Preset colours a task card can be painted with. The app maps each name to a colour of the
+/// current theme; a task without `color` has the default card.
+pub const TASK_COLORS: &[&str] = &["red", "orange", "yellow", "green", "blue", "violet", "gray"];
+/// Longest display name a linked repository can have.
+pub const REPOSITORY_NAME_MAX: usize = 60;
 
 pub const SUB_STATUSES: &[&str] = &["active", "paused", "cancelled", "archived"];
 pub const BILLING_PERIODS: &[&str] = &["weekly", "monthly", "quarterly", "yearly", "custom"];
@@ -21,11 +26,11 @@ pub const BILLING_PERIODS: &[&str] = &["weekly", "monthly", "quarterly", "yearly
 pub const MILESTONE_STATUSES: &[&str] = &["planned", "active", "done", "dropped"];
 pub const REPORT_KINDS: &[&str] = &["review", "analysis", "priority-review", "tech-debt", "docs-gap", "summary", "other"];
 
-pub const RECORD_TYPES: &[&str] = &["project", "task", "subscription", "income", "milestone", "report", "doc", "note"];
+pub const RECORD_TYPES: &[&str] = &["project", "task", "subscription", "income", "expense", "milestone", "report", "doc", "note"];
 
 /// Project fields an agent may NOT change through MCP: repository paths decide what agents
 /// can read, so only the owner may set them in the app.
-pub const AGENT_PROTECTED_PROJECT_FIELDS: &[&str] = &["repositories", "repository", "path", "id", "type"];
+pub const AGENT_PROTECTED_PROJECT_FIELDS: &[&str] = &["repositories", "repository", "repository_names", "path", "id", "type"];
 
 pub fn allowed(kind: &str, field: &str) -> Option<&'static [&'static str]> {
     Some(match (kind, field) {
@@ -36,6 +41,7 @@ pub fn allowed(kind: &str, field: &str) -> Option<&'static [&'static str]> {
         ("project", "complexity") => COMPLEXITIES,
         ("task", "status") => TASK_STATUSES,
         ("task", "priority") => TASK_PRIORITIES,
+        ("task", "color") => TASK_COLORS,
         ("subscription", "status") => SUB_STATUSES,
         ("subscription", "billing_period") => BILLING_PERIODS,
         ("milestone", "status") => MILESTONE_STATUSES,
@@ -59,7 +65,8 @@ pub fn check_field(kind: &str, field: &str, value: &Value) -> Option<String> {
         field,
         "created" | "updated" | "completed" | "received" | "due" | "next_payment" | "started" | "cancelled_on" | "last_activity" | "last_reviewed" | "target_date"
     );
-    if is_date_field {
+    // `paid` is a date only on expenses: other records may use the word for something else.
+    if is_date_field || (kind == "expense" && field == "paid") {
         let ok = value.as_str().map(|s| chrono::NaiveDate::parse_from_str(&s[..s.len().min(10)], "%Y-%m-%d").is_ok()).unwrap_or(false);
         if !ok {
             return Some(format!("`{field}` must be a date in YYYY-MM-DD format"));
@@ -82,6 +89,12 @@ pub fn check_field(kind: &str, field: &str, value: &Value) -> Option<String> {
             let ok = value.as_f64().map(|n| n >= 0.0).unwrap_or(false);
             if !ok {
                 return Some("`amount` must be a number, 0 or more (use a separate entry for a refund you paid back)".into());
+            }
+        }
+        "amount" if kind == "expense" => {
+            let ok = value.as_f64().map(|n| n >= 0.0).unwrap_or(false);
+            if !ok {
+                return Some("`amount` must be a number, 0 or more (record a refund you received as income)".into());
             }
         }
         "price" => {
@@ -130,6 +143,7 @@ pub fn reference() -> Value {
                     "blockers": "short text",
                     "revenue_path": "how the project earns money",
                     "repositories": "list of absolute local paths (owner-managed; read-only for agents)",
+                    "repository_names": "map path -> display name of a linked repository (optional). Set with the rename_repository tool or in the app; a repository without a name is shown by its project name, or by its folder name when the project has several.",
                     "created": "date", "target_date": "date", "last_reviewed": "date", "tags": "list"
                 },
                 "computed": {
@@ -142,6 +156,7 @@ pub fn reference() -> Value {
                 "fields": {
                     "title": "text", "project": "project id or empty for global tasks",
                     "status": TASK_STATUSES, "priority": TASK_PRIORITIES,
+                    "color": {"values": TASK_COLORS, "meaning": "optional colour of the task card, chosen by the owner; it carries no status or priority"},
                     "created": "date", "updated": "date", "due": "date", "tags": "list",
                     "completed": "date the task was closed; set automatically when status becomes done, removed when it is reopened",
                     "estimate": "free text, e.g. 2h, 3d", "depends_on": "list of task ids",
@@ -174,6 +189,18 @@ pub fn reference() -> Value {
                     "payer": "who paid (optional)", "project": "project id it was earned by (optional)"
                 }
             },
+            "expense": {
+                "file": "Expenses/YYYY-MM-DD <Title>.md",
+                "required": ["id", "type", "title", "amount", "currency", "paid"],
+                "fields": {
+                    "title": "what was bought or paid for, e.g. Graphics tablet, Contractor invoice",
+                    "amount": "number, money spent", "currency": "ISO code, e.g. USD",
+                    "paid": "date the money left",
+                    "category": "text, e.g. Hardware, Software, Services, Fees, Other",
+                    "payee": "who was paid (optional)", "project": "project id it was spent on (optional)",
+                    "note": "one-off payments only: a repeating payment is a subscription"
+                }
+            },
             "milestone": {
                 "file": "Projects/<Name>/Milestones/<Title>.md",
                 "fields": {"title": "text", "project": "project id", "status": MILESTONE_STATUSES, "due": "date"}
@@ -196,7 +223,8 @@ pub fn reference() -> Value {
                 "name": "workspace name",
                 "base_currency": "currency used for totals, e.g. USD",
                 "exchange_rates": "map CURRENCY -> how many base_currency units one unit is worth, e.g. {EUR: 1.08}",
-                "wip_limits": "{P1: 1, P2: 2}"
+                "wip_limits": "{P1: 1, P2: 2}",
+                "hidden_sections": "list of app sections the owner hid from the sidebar: tasks, projects, repositories, subscriptions, income, expenses, docs, reports, agents. Display only: the records stay and agents can still use them."
             }
         }
     })

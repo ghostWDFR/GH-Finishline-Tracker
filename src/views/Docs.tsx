@@ -4,7 +4,7 @@ import clsx from "clsx";
 import { BookOpen, ExternalLink, FileText, FolderGit2, Plus, Search } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { api, errorText, type RecordT } from "../lib/api";
-import { normRepo, projectRepos, relDay, title } from "../lib/meta";
+import { normRepo, projectRepos, relDay, repoLabel, title } from "../lib/meta";
 import { useRecords, useStore } from "../lib/store";
 import { Markdown } from "../components/Markdown";
 import { Button, Empty, IconButton, Label, Modal, PageHeader, Select, Spinner } from "../components/ui";
@@ -92,7 +92,7 @@ export function DocList({ projectId, initialId, tall }: { projectId?: string; in
           {repos.map(({ p, r }) => (
             <div key={p.id + r} className={clsx("mt-3", anon.cls(p.id))}>
               <div className="flex items-center gap-1.5 px-2 pb-1 text-xs font-medium text-faint">
-                <FolderGit2 size={12} /> {title(p)} <span className="font-normal">· read-only</span>
+                <FolderGit2 size={12} /> {repoLabel(p, r)} <span className="font-normal">· read-only</span>
               </div>
               {!repoDocs[r] ? (
                 <div className="px-2 py-1">

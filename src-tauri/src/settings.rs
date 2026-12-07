@@ -36,6 +36,11 @@ pub struct Settings {
     pub anonymous_mode: bool,
     /// Project ids hidden while anonymous mode is on.
     pub anonymous_projects: Vec<String>,
+    /// Per workspace (the key is its folder, as in `workspace`): the money pages (`subscriptions`,
+    /// `income`, `expenses`) the owner chose to keep readable in anonymous mode. They are blurred
+    /// by default, so only the exceptions are kept: a workspace that is not listed, or a settings
+    /// file from an older version, hides them all.
+    pub anonymous_shown: std::collections::BTreeMap<String, Vec<String>>,
     /// Last view of the Tasks page: "board" | "list" | "calendar".
     pub tasks_view: String,
     /// Chart style of the subscription spending panel: "bars" | "line".
@@ -54,6 +59,7 @@ impl Default for Settings {
             approved_repos: Vec::new(),
             anonymous_mode: false,
             anonymous_projects: Vec::new(),
+            anonymous_shown: Default::default(),
             tasks_view: "board".into(),
             spending_chart: "bars".into(),
         }

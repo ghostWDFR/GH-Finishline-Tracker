@@ -2,14 +2,14 @@
 //! built on the same `Workspace` business rules as the desktop UI.
 
 use crate::schema;
-use crate::workspace::{project_repositories, Record, Snapshot, Workspace};
+use crate::workspace::{project_repositories, repository_label, repository_name, Record, Snapshot, Workspace};
 use crate::{finance, fsutil, git, repo};
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-pub const TOOLS_VERSION: &str = "1.6.0";
+pub const TOOLS_VERSION: &str = "1.8.0";
 
 /// What a tool call may touch.
 pub struct Ctx {
@@ -84,6 +84,7 @@ pub fn definitions() -> Vec<Value> {
         "project": s("Project id; omit for a global task"),
         "status": e(schema::TASK_STATUSES, "Task status"),
         "priority": e(schema::TASK_PRIORITIES, "Task priority"),
+        "color": e(schema::TASK_COLORS, "Colour of the task card, a visual label the owner chooses. Set it only when asked; it does not mean status or priority."),
         "due": s("Due date YYYY-MM-DD"),
         "tags": arr("Tags"),
         "estimate": s("Estimated effort, e.g. 2h, 3d"),
@@ -137,6 +138,16 @@ pub fn definitions() -> Vec<Value> {
         "project": s("Project id it was earned by"),
         "body": s("Markdown notes"),
     });
+    let expense_fields = json!({
+        "title": s("What was bought or paid for, e.g. Graphics tablet, Contractor invoice"),
+        "amount": n("Money spent (0 or more)"),
+        "currency": s("ISO currency, e.g. USD, EUR"),
+        "paid": s("Day the money left, YYYY-MM-DD (default: today)"),
+        "category": s("Hardware, Software, Services, Fees, Other, …"),
+        "payee": s("Who was paid"),
+        "project": s("Project id it was spent on"),
+        "body": s("Markdown notes"),
+    });
     let with_id = |fields: &Value, id_desc: &str| -> Value {
         let mut m = fields.as_object().cloned().unwrap_or_default();
         m.insert("id".into(), s(id_desc));
@@ -148,7 +159,7 @@ pub fn definitions() -> Vec<Value> {
         // Workspace
         tool("get_workspace_info", "Workspace info", "Workspace name, root, record counts, rules for agents, and which repositories are readable. Call this first.", obj(json!({}), &[]), true, false),
         tool("get_schema", "Record schemas", "Field reference for every record type (allowed values, file locations, finish_score formula).", obj(json!({}), &[]), true, false),
-        tool("search_workspace", "Search workspace", "Full-text search over projects, tasks, subscriptions, docs, notes and reports.", obj(json!({"query": s("Words to find"), "types": arr("Limit to record types"), "limit": n("Max results (default 30)")}), &["query"]), true, false),
+        tool("search_workspace", "Search workspace", "Full-text search over projects, tasks, subscriptions, income, expenses, docs, notes and reports.", obj(json!({"query": s("Words to find"), "types": arr("Limit to record types"), "limit": n("Max results (default 30)")}), &["query"]), true, false),
         tool("get_record", "Get record", "Read any record (frontmatter + Markdown body) by id.", obj(json!({"id": s("Record id")}), &["id"]), true, false),
         // Projects
         tool("list_projects", "List projects", "All projects with status, priority, progress, effort, complexity, value, finish_score, next action and open task counts. Sorted by priority then finish_score.", obj(json!({"status": e(schema::PROJECT_STATUSES, "Only this status"), "include_archived": json!({"type": "boolean"})}), &[]), true, false),
@@ -189,6 +200,17 @@ pub fn definitions() -> Vec<Value> {
         tool("get_income_summary", "Income summary", "Money received between two dates (inclusive): totals per currency, category, source and month. Each entry is converted at the exchange rate valid on the day it was received; currencies without a rate are not combined. Entries without a date are listed in `undated` and not counted.", obj(json!({"from": s("First day, YYYY-MM-DD"), "to": s("Last day, YYYY-MM-DD")}), &["from", "to"]), true, false),
         tool("create_income", "Create income entry", "Record one payment received. Repeating income (salary) is a new entry each time. Check list_income first to avoid duplicates.", obj(income_fields.clone(), &["title", "amount"]), false, false),
         tool("update_income", "Update income entry", "Change fields of an income entry. Pass only what changes; null removes a field.", obj(with_id(&income_fields, "Income entry id"), &["id"]), false, false),
+        // Expenses
+        tool("list_expenses", "List expenses", "Expense entries (one per one-off payment made), newest first. Repeating payments are subscriptions, not expenses.", obj(json!({
+            "from": s("Only entries paid on or after this day, YYYY-MM-DD"),
+            "to": s("Only entries paid on or before this day, YYYY-MM-DD"),
+            "category": s("Only this category"),
+            "project": s("Only this project id"),
+            "limit": n("Max results (default 100)"),
+        }), &[]), true, false),
+        tool("get_expense_summary", "Expense summary", "One-off payments made between two dates (inclusive): totals per currency, category, title (`by_source`) and month. Each entry is converted at the exchange rate valid on the day it was paid; currencies without a rate are not combined. Entries without a date are listed in `undated` and not counted. Subscription payments are not included: use get_subscription_spending for them.", obj(json!({"from": s("First day, YYYY-MM-DD"), "to": s("Last day, YYYY-MM-DD")}), &["from", "to"]), true, false),
+        tool("create_expense", "Create expense entry", "Record one payment made: a purchase, a bill, a fee. For a payment that repeats on a schedule use create_subscription instead. Check list_expenses first to avoid duplicates.", obj(expense_fields.clone(), &["title", "amount"]), false, false),
+        tool("update_expense", "Update expense entry", "Change fields of an expense entry. Pass only what changes; null removes a field.", obj(with_id(&expense_fields, "Expense entry id"), &["id"]), false, false),
         // Documentation
         tool("search_documentation", "Search documentation", "Search workspace docs, notes, reports and Markdown files in readable project repositories.", obj(json!({"query": s("Text to find (case-insensitive)"), "project": s("Limit to one project id"), "limit": n("Max results (default 40)")}), &["query"]), true, false),
         tool("read_document", "Read document", "Read a workspace Markdown file by workspace-relative path or record id.", obj(json!({"path": s("Workspace-relative path, e.g. Projects/X/Documentation/Plan.md"), "id": s("Record id")}), &[]), true, false),
@@ -199,7 +221,12 @@ pub fn definitions() -> Vec<Value> {
             "project": s("Existing project id to link it to. Omit to create a new project."),
             "name": s("Name of the new project when `project` is omitted (default: the folder name)"),
         }), &["path"]), false, false),
-        tool("list_repositories", "List repositories", "Repositories linked to projects, and whether agents may read them (owner approval).", obj(json!({}), &[]), true, false),
+        tool("list_repositories", "List repositories", "Repositories linked to projects: path, display name (`name`; `custom_name` is null when the name is a fallback), and whether agents may read them (owner approval).", obj(json!({}), &[]), true, false),
+        tool("rename_repository", "Rename repository", "Give a linked repository its own display name, shown in the app instead of the project name. Only the name changes: the path, the project it belongs to and read access stay as they are, and nothing in the folder is touched. An empty name removes the custom name.", obj(json!({
+            "project": s("Project id the repository is linked to"),
+            "repository": s("Repository path (as listed by list_repositories). Optional when the project has one repository."),
+            "name": s("Display name, up to 60 characters, e.g. Dev. Empty removes the custom name."),
+        }), &["project", "name"]), false, false),
         tool("get_repository_status", "Repository status", "Read-only: branch, uncommitted changes, ahead/behind, last commit date, commits in 30 days, total commits, first commit date.", repo_args(json!({}), &[]), true, false),
         tool("get_recent_commits", "Recent commits", "Read-only git log.", repo_args(json!({"limit": n("Max commits (default 30)"), "since": s("e.g. 2026-11-01 or `2 weeks ago`")}), &[]), true, false),
         tool("get_commit", "Commit details", "Read-only: message and changed files of one commit.", repo_args(json!({"hash": s("Commit hash")}), &["hash"]), true, false),
@@ -228,7 +255,7 @@ pub fn definitions() -> Vec<Value> {
 pub fn is_write(name: &str) -> bool {
     matches!(
         name,
-        "create_project" | "update_project" | "link_repository" | "create_task" | "update_task" | "move_task" | "archive_task" | "create_subscription" | "update_subscription" | "create_income" | "update_income" | "create_report" | "archive_report" | "delete_report"
+        "create_project" | "update_project" | "link_repository" | "rename_repository" | "create_task" | "update_task" | "move_task" | "archive_task" | "create_subscription" | "update_subscription" | "create_income" | "update_income" | "create_expense" | "update_expense" | "create_report" | "archive_report" | "delete_report"
     )
 }
 
@@ -243,6 +270,41 @@ fn a_num(a: &Map<String, Value>, k: &str, d: usize) -> usize {
 }
 fn a_bool(a: &Map<String, Value>, k: &str) -> bool {
     a.get(k).and_then(Value::as_bool).unwrap_or(false)
+}
+
+/// Dated money entries of one type (income by `received`, expenses by `paid`), newest first,
+/// filtered by period, category and project. `party` is the field with the other side's name.
+fn list_entries(ws: &Workspace, a: &Map<String, Value>, kind: &str, date_key: &str, party: &str) -> Result<Vec<Value>> {
+    let day = |k: &str| -> Result<Option<String>> {
+        match a_str(a, k) {
+            None => Ok(None),
+            Some(v) if chrono::NaiveDate::parse_from_str(v.trim(), "%Y-%m-%d").is_ok() => Ok(Some(v.trim().to_string())),
+            Some(_) => bail!("`{k}` must be a date in YYYY-MM-DD format"),
+        }
+    };
+    let (from, to) = (day("from")?, day("to")?);
+    let snap = ws.scan();
+    let dated = |r: &Record| r.str(date_key).map(|s| s.get(..10).unwrap_or(s).to_string()).unwrap_or_default();
+    let mut v: Vec<&Record> = snap
+        .records
+        .iter()
+        .filter(|r| r.kind == kind)
+        .filter(|r| from.as_ref().map(|f| dated(r).as_str() >= f.as_str()).unwrap_or(true))
+        .filter(|r| to.as_ref().map(|t| !dated(r).is_empty() && dated(r).as_str() <= t.as_str()).unwrap_or(true))
+        .filter(|r| a_str(a, "category").map(|c| r.str("category").map(|x| x.eq_ignore_ascii_case(c)).unwrap_or(false)).unwrap_or(true))
+        .filter(|r| a_str(a, "project").map(|p| r.project.as_deref() == Some(p)).unwrap_or(true))
+        .collect();
+    v.sort_by(|x, y| dated(y).cmp(&dated(x)).then(y.mtime.cmp(&x.mtime)));
+    Ok(v.into_iter()
+        .take(a_num(a, "limit", 100))
+        .map(|r| {
+            json!({
+                "id": r.id, "title": r.title(), "amount": r.fm.get("amount"), "currency": r.fm.get("currency"),
+                date_key: r.fm.get(date_key), "category": r.fm.get("category"), party: r.fm.get(party),
+                "project": r.project, "path": r.path, "version": r.hash,
+            })
+        })
+        .collect())
 }
 
 /// The owner archived this record in the app (`status: archived`).
@@ -376,8 +438,8 @@ pub fn call(ctx: &Ctx, name: &str, args: &Value) -> Result<Value> {
                 .records
                 .iter()
                 .filter(|r| r.kind == "project")
-                .flat_map(|p| project_repositories(&p.fm).into_iter().map(move |r| (p.id.clone(), r)))
-                .map(|(pid, r)| json!({"project": pid, "path": r, "agent_read_access": ctx.is_approved(&r)}))
+                .flat_map(|p| project_repositories(&p.fm).into_iter().map(move |r| (p, r)))
+                .map(|(p, r)| json!({"project": p.id, "path": r, "name": repository_label(&p.fm, &r, &p.title()), "agent_read_access": ctx.is_approved(&r)}))
                 .collect();
             Ok(json!({
                 "name": snap.name, "root": snap.root, "tools_version": TOOLS_VERSION, "schema_version": schema::SCHEMA_VERSION,
@@ -421,7 +483,7 @@ pub fn call(ctx: &Ctx, name: &str, args: &Value) -> Result<Value> {
                         .iter()
                         .filter(|t| !matches!(t.str("status"), Some("done" | "archived")) && t.str("due").map(|d| d < today.as_str()).unwrap_or(false))
                         .count();
-                    let repos: Vec<Value> = project_repositories(&p.fm).into_iter().map(|r| json!({"path": r, "agent_read_access": ctx.is_approved(&r)})).collect();
+                    let repos: Vec<Value> = project_repositories(&p.fm).into_iter().map(|r| json!({"path": r, "name": repository_label(&p.fm, &r, &p.title()), "agent_read_access": ctx.is_approved(&r)})).collect();
                     let f = |k: &str| p.fm.get(k).cloned().unwrap_or(Value::Null);
                     json!({
                         "id": p.id, "name": p.title(), "status": f("status"), "priority": f("priority"), "stage": f("stage"),
@@ -472,7 +534,7 @@ pub fn call(ctx: &Ctx, name: &str, args: &Value) -> Result<Value> {
                     let approved = ctx.is_approved(&r);
                     let st = if approved { git::status(Path::new(&r)).unwrap_or(Value::Null) } else { Value::Null };
                     json!({
-                        "path": r, "agent_read_access": approved,
+                        "path": r, "name": repository_label(&p.fm, &r, &p.title()), "agent_read_access": approved,
                         "branch": st.get("branch"), "last_commit_date": st.get("last_commit_date"),
                         "commits_30d": st.get("commits_30d"), "commits_total": st.get("commits_total"),
                         "uncommitted_changes": st.get("changes").and_then(Value::as_array).map(|c| c.len()),
@@ -630,37 +692,26 @@ pub fn call(ctx: &Ctx, name: &str, args: &Value) -> Result<Value> {
             let r = ws.update(&id, fields, body.as_deref(), expected.as_deref())?;
             Ok(json!({"updated": brief(&r)}))
         }
-        "list_income" => {
-            let day = |k: &str| -> Result<Option<String>> {
-                match a_str(a, k) {
-                    None => Ok(None),
-                    Some(v) if chrono::NaiveDate::parse_from_str(v.trim(), "%Y-%m-%d").is_ok() => Ok(Some(v.trim().to_string())),
-                    Some(_) => bail!("`{k}` must be a date in YYYY-MM-DD format"),
-                }
-            };
-            let (from, to) = (day("from")?, day("to")?);
+        "list_income" => Ok(json!({"income": list_entries(ws, a, "income", "received", "payer")?})),
+        "list_expenses" => Ok(json!({"expenses": list_entries(ws, a, "expense", "paid", "payee")?})),
+        "get_expense_summary" => {
+            let (from, to) = finance::parse_range(req(a, "from")?, req(a, "to")?)?;
             let snap = ws.scan();
-            let received = |r: &Record| r.str("received").map(|s| s.get(..10).unwrap_or(s).to_string()).unwrap_or_default();
-            let mut v: Vec<&Record> = snap
-                .records
-                .iter()
-                .filter(|r| r.kind == "income")
-                .filter(|r| from.as_ref().map(|f| received(r).as_str() >= f.as_str()).unwrap_or(true))
-                .filter(|r| to.as_ref().map(|t| !received(r).is_empty() && received(r).as_str() <= t.as_str()).unwrap_or(true))
-                .filter(|r| a_str(a, "category").map(|c| r.str("category").map(|x| x.eq_ignore_ascii_case(c)).unwrap_or(false)).unwrap_or(true))
-                .filter(|r| a_str(a, "project").map(|p| r.project.as_deref() == Some(p)).unwrap_or(true))
-                .collect();
-            v.sort_by(|x, y| received(y).cmp(&received(x)).then(y.mtime.cmp(&x.mtime)));
-            let out: Vec<Value> = v
-                .into_iter()
-                .take(a_num(a, "limit", 100))
-                .map(|r| json!({
-                    "id": r.id, "title": r.title(), "amount": r.fm.get("amount"), "currency": r.fm.get("currency"),
-                    "received": r.fm.get("received"), "category": r.fm.get("category"), "payer": r.fm.get("payer"),
-                    "project": r.project, "path": r.path, "version": r.hash,
-                }))
-                .collect();
-            Ok(json!({"income": out}))
+            Ok(finance::expenses_between(&snap.records, &snap.config, from, to))
+        }
+        "create_expense" => {
+            let (fields, body) = split_fields(a, &[]);
+            let r = ws.create("expense", fields, body.as_deref().unwrap_or(""))?;
+            Ok(json!({"created": brief(&r)}))
+        }
+        "update_expense" => {
+            let id = req(a, "id")?.to_string();
+            let expected = a_str(a, "expected_version").map(str::to_string);
+            let (fields, body) = split_fields(a, &["id", "expected_version"]);
+            let snap = ws.scan();
+            by_id(&snap, &id, Some("expense"))?;
+            let r = ws.update(&id, fields, body.as_deref(), expected.as_deref())?;
+            Ok(json!({"updated": brief(&r)}))
         }
         "get_income_summary" => {
             let (from, to) = finance::parse_range(req(a, "from")?, req(a, "to")?)?;
@@ -746,6 +797,28 @@ pub fn call(ctx: &Ctx, name: &str, args: &Value) -> Result<Value> {
             }
             Ok(json!({"workspace": ws_docs, "repositories": repo_docs}))
         }
+        "rename_repository" => {
+            let project = req(a, "project")?;
+            let snap = ws.scan();
+            let repos = repos_for(ctx, &snap, project)?;
+            // Unlike the reading tools this needs no read access: nothing in the folder is opened.
+            let path = match a_str(a, "repository") {
+                Some(r) => r.to_string(),
+                None => match repos.as_slice() {
+                    [] => bail!("project `{project}` has no linked repository"),
+                    [one] => one.0.clone(),
+                    many => bail!("project `{project}` has {} repositories; pass `repository` (see list_repositories)", many.len()),
+                },
+            };
+            let name = a.get("name").and_then(Value::as_str).ok_or_else(|| anyhow!("`name` is required (an empty name removes the custom name)"))?;
+            let p = ws.rename_repository(project, &path, Some(name))?;
+            let stored = project_repositories(&p.fm).into_iter().find(|r| norm_repo(r) == norm_repo(&path)).unwrap_or(path);
+            Ok(json!({
+                "project": brief(&p), "repository": stored,
+                "name": repository_label(&p.fm, &stored, &p.title()), "custom_name": repository_name(&p.fm, &stored),
+                "agent_read_access": ctx.is_approved(&stored),
+            }))
+        }
         "list_repositories" => {
             let snap = ws.scan();
             let out: Vec<Value> = snap
@@ -754,7 +827,11 @@ pub fn call(ctx: &Ctx, name: &str, args: &Value) -> Result<Value> {
                 .filter(|r| r.kind == "project")
                 .flat_map(|p| {
                     project_repositories(&p.fm).into_iter().map(|r| {
-                        json!({"project": p.id, "project_name": p.title(), "path": r, "exists": Path::new(&r).is_dir(), "agent_read_access": ctx.is_approved(&r)})
+                        json!({
+                            "project": p.id, "project_name": p.title(), "path": r,
+                            "name": repository_label(&p.fm, &r, &p.title()), "custom_name": repository_name(&p.fm, &r),
+                            "exists": Path::new(&r).is_dir(), "agent_read_access": ctx.is_approved(&r),
+                        })
                     })
                 })
                 .collect();
@@ -880,7 +957,28 @@ mod tests {
         assert!(ok["content"].as_str().unwrap().contains("hi"));
         let t = call(&ctx, "create_task", &json!({"title": "From agent", "project": "p", "priority": "high"})).unwrap();
         assert_eq!(t["created"]["id"], "task-p-001");
-        assert_eq!(definitions().len(), 41);
+        assert_eq!(definitions().len(), 46);
+
+        // Repository names: agents may set one through the tool, never by editing the field,
+        // and neither the path nor read access changes. No read access is needed to rename.
+        let unshared = Ctx { ws: ctx.ws.clone(), approved_repos: vec![] };
+        let r = call(&unshared, "rename_repository", &json!({"project": "p", "name": "Dev"})).unwrap();
+        assert_eq!(r["name"], "Dev");
+        assert_eq!(r["agent_read_access"], false);
+        let l = call(&ctx, "list_repositories", &json!({})).unwrap();
+        assert_eq!(l["repositories"][0]["name"], "Dev");
+        assert_eq!(l["repositories"][0]["custom_name"], "Dev");
+        assert_eq!(l["repositories"][0]["agent_read_access"], true);
+        assert_eq!(norm_repo(l["repositories"][0]["path"].as_str().unwrap()), norm_repo(&repo_dir.to_string_lossy()));
+        assert!(call(&ctx, "update_project", &json!({"id": "p", "repository_names": {"x": "y"}})).unwrap_err().to_string().contains("owner"));
+        assert!(call(&ctx, "rename_repository", &json!({"project": "p", "repository": "D:/elsewhere", "name": "X"})).is_err());
+        let r = call(&ctx, "rename_repository", &json!({"project": "p", "name": ""})).unwrap();
+        assert!(r["custom_name"].is_null());
+        assert_eq!(r["name"], "P");
+        // Task colours come from the preset list.
+        let t = call(&ctx, "update_task", &json!({"id": "task-p-001", "color": "violet"})).unwrap();
+        assert_eq!(t["updated"]["id"], "task-p-001");
+        assert!(call(&ctx, "update_task", &json!({"id": "task-p-001", "color": "pink"})).is_err());
 
         // Income: create, list by period, summary, update; only income ids are accepted.
         let inc = call(&ctx, "create_income", &json!({"title": "Salary", "amount": 1000, "currency": "USD", "received": "2021-02-05", "category": "Salary"})).unwrap();
@@ -896,6 +994,26 @@ mod tests {
         assert_eq!(sum["total"]["amount"], 1300.0);
         assert!(call(&ctx, "update_income", &json!({"id": "p", "amount": 1})).is_err());
         assert!(call(&ctx, "create_income", &json!({"title": "Bad", "amount": -1})).is_err());
+
+        // Expenses: the same four operations; income and expense ids are not interchangeable.
+        let exp = call(&ctx, "create_expense", &json!({"title": "Laptop", "amount": 1200, "currency": "USD", "paid": "2021-02-10", "category": "Hardware", "payee": "Shop"})).unwrap();
+        let eid = exp["created"]["id"].as_str().unwrap().to_string();
+        call(&ctx, "create_expense", &json!({"title": "Domain", "amount": 12, "paid": "2021-07-01"})).unwrap();
+        let l = call(&ctx, "list_expenses", &json!({"from": "2021-01-01", "to": "2021-03-31"})).unwrap();
+        assert_eq!(l["expenses"].as_array().unwrap().len(), 1);
+        assert_eq!(l["expenses"][0]["id"], eid.as_str());
+        assert_eq!(l["expenses"][0]["paid"], "2021-02-10");
+        assert_eq!(l["expenses"][0]["payee"], "Shop");
+        assert_eq!(call(&ctx, "list_expenses", &json!({"category": "hardware"})).unwrap()["expenses"].as_array().unwrap().len(), 1);
+        call(&ctx, "update_expense", &json!({"id": eid, "amount": 1100})).unwrap();
+        let sum = call(&ctx, "get_expense_summary", &json!({"from": "2021-01-01", "to": "2021-12-31"})).unwrap();
+        assert_eq!(sum["total"]["amount"], 1112.0);
+        assert!(call(&ctx, "update_expense", &json!({"id": iid, "amount": 1})).is_err());
+        assert!(call(&ctx, "update_income", &json!({"id": eid, "amount": 1})).is_err());
+        assert!(call(&ctx, "create_expense", &json!({"title": "Bad", "amount": -1})).is_err());
+        assert!(is_write("create_expense") && is_write("update_expense") && !is_write("list_expenses"));
+        // Expenses do not leak into the income summary.
+        assert_eq!(call(&ctx, "get_income_summary", &json!({"from": "2021-01-01", "to": "2021-12-31"})).unwrap()["total"]["amount"], 1300.0);
 
         // Subscription spending for a period, with the same rules as the app.
         call(&ctx, "create_subscription", &json!({"name": "Host", "price": 10, "currency": "USD", "billing_period": "monthly", "started": "2021-01-05", "cancelled_on": "2021-04-01"})).unwrap();

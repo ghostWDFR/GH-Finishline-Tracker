@@ -4,7 +4,7 @@ export type Fields = Record<string, unknown>;
 
 export interface RecordT {
   id: string;
-  type: "project" | "task" | "subscription" | "milestone" | "report" | "doc" | "note" | string;
+  type: "project" | "task" | "subscription" | "income" | "expense" | "milestone" | "report" | "doc" | "note" | string;
   path: string;
   fm: Fields;
   body: string;
@@ -35,6 +35,8 @@ export interface Settings {
   approved_repos: string[];
   anonymous_mode: boolean;
   anonymous_projects: string[];
+  /** Per workspace folder: money pages kept readable in anonymous mode; the others are blurred. */
+  anonymous_shown: Record<string, string[]>;
   tasks_view: "board" | "list" | "calendar";
   spending_chart: "bars" | "line";
 }
@@ -146,7 +148,10 @@ export interface SubSpending {
 type MoneyPart = { currency: string; amount: number; entries: number };
 type MoneyTotal = { amount: number; currency: string } | null;
 
-/** Money received in a period, each entry converted at the rate of the day it arrived. */
+/**
+ * Money received in a period, each entry converted at the rate of the day it arrived.
+ * One-off expenses of a period come in the same shape (`expenseSummary`).
+ */
 export interface IncomeSummary {
   from: string;
   to: string;
@@ -192,6 +197,8 @@ export const api = {
   subSpending: (from: string, to: string) => invoke<SubSpending>("subscription_spending", { from, to }),
   /** Income between two dates (`YYYY-MM-DD`, inclusive). */
   incomeSummary: (from: string, to: string) => invoke<IncomeSummary>("income_summary", { from, to }),
+  /** One-off expenses between two dates (`YYYY-MM-DD`, inclusive). Subscriptions are not included. */
+  expenseSummary: (from: string, to: string) => invoke<IncomeSummary>("expense_summary", { from, to }),
   repoStatus: (path: string) => invoke<RepoStatus>("repo_status", { path }),
   repoRemoteCheck: (path: string) => invoke<RemoteCheck>("repo_remote_check", { path }),
   /** Commits per day (`YYYY-MM-DD` → count) since a date. Read-only. */
@@ -199,6 +206,8 @@ export const api = {
   repoCommits: (path: string, limit = 30) => invoke<Commit[]>("repo_commits", { path, limit }),
   repoDocs: (path: string) => invoke<string[]>("repo_docs", { path }),
   repoReadDoc: (path: string, rel: string) => invoke<string>("repo_read_doc", { path, rel }),
+  /** Give a linked repository its own display name; an empty name removes it. */
+  renameRepository: (project: string, path: string, name: string) => invoke<RecordT>("rename_repository", { project, path, name }),
   setRepoAccess: (path: string, allowed: boolean) => invoke<string[]>("set_repo_access", { path, allowed }),
   pathInfo: (path: string) => invoke<{ exists: boolean; is_repo: boolean }>("path_info", { path }),
   wsGit: (action: string, extra?: { message?: string; url?: string }) => invoke<unknown>("ws_git", { action, ...extra }),
@@ -207,7 +216,7 @@ export const api = {
   savePreferences: (p: { theme?: string; editorCommand?: string; tasksView?: string; spendingChart?: string }) => invoke<void>("save_preferences", p),
   openInEditor: (path: string) => invoke<void>("open_in_editor", { path }),
   openTerminal: (path: string) => invoke<void>("open_terminal", { path }),
-  setAnonymous: (p: { enabled?: boolean; project?: string; hidden?: boolean }) => invoke<Settings>("set_anonymous", p),
+  setAnonymous: (p: { enabled?: boolean; project?: string; section?: string; hidden?: boolean }) => invoke<Settings>("set_anonymous", p),
   importObsidian: (source: string, shareRepos: boolean) =>
     invoke<{ projects: string[]; reports: string[]; skipped: string[]; repositories: string[] }>("import_obsidian", { source, shareRepos }),
 };

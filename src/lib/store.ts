@@ -12,6 +12,7 @@ export type View =
   | "repositories"
   | "subscriptions"
   | "income"
+  | "expenses"
   | "docs"
   | "reports"
   | "agents"
@@ -50,7 +51,7 @@ interface State {
   closeQuickTask: () => void;
   edit: (id: string | null) => void;
   setTheme: (t: string) => void;
-  setAnonymous: (p: { enabled?: boolean; project?: string; hidden?: boolean }) => Promise<void>;
+  setAnonymous: (p: { enabled?: boolean; project?: string; section?: string; hidden?: boolean }) => Promise<void>;
 
   /** Optimistic frontmatter update; rolls back on error. */
   patch: (id: string, changes: Fields, body?: string) => Promise<RecordT | null>;

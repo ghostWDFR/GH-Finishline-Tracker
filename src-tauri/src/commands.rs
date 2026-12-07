@@ -129,7 +129,21 @@ pub fn income_summary(state: S, from: String, to: String) -> R<Value> {
     Ok(finance::income_between(&snap.records, &snap.config, from, to))
 }
 
+/// One-off payments made between two dates (YYYY-MM-DD, inclusive).
+#[tauri::command]
+pub fn expense_summary(state: S, from: String, to: String) -> R<Value> {
+    let (from, to) = finance::parse_range(&from, &to).map_err(err)?;
+    let snap = state.ws().map_err(err)?.scan();
+    Ok(finance::expenses_between(&snap.records, &snap.config, from, to))
+}
+
 // ---------------------------------------------------------------- repositories (owner UI)
+
+/// Give a linked repository its own display name (an empty name removes it).
+#[tauri::command]
+pub fn rename_repository(state: S, project: String, path: String, name: Option<String>) -> R<Record> {
+    state.ws().map_err(err)?.rename_repository(&project, &path, name.as_deref()).map_err(err)
+}
 
 #[tauri::command]
 pub async fn repo_status(path: String) -> R<Value> {
@@ -357,9 +371,18 @@ pub fn import_obsidian(state: S, source: String, share_repos: bool) -> R<importe
     Ok(res)
 }
 
-/// Anonymous mode: switch it on/off and/or mark a project as hidden. Returns the new settings.
+/// Money pages that can be blurred as a whole in anonymous mode.
+const ANONYMOUS_SECTIONS: &[&str] = &["subscriptions", "income", "expenses"];
+
+/// Anonymous mode: switch it on/off, mark a project as hidden, or choose whether a money page
+/// (`section`) is hidden in the open workspace. Returns the new settings.
 #[tauri::command]
-pub fn set_anonymous(state: S, enabled: Option<bool>, project: Option<String>, hidden: Option<bool>) -> R<crate::settings::Settings> {
+pub fn set_anonymous(state: S, enabled: Option<bool>, project: Option<String>, section: Option<String>, hidden: Option<bool>) -> R<crate::settings::Settings> {
+    if let Some(s) = &section {
+        if !ANONYMOUS_SECTIONS.contains(&s.as_str()) {
+            return Err(format!("`{s}` cannot be hidden as a whole; use one of: {}", ANONYMOUS_SECTIONS.join(", ")));
+        }
+    }
     {
         let mut s = state.settings.write();
         if let Some(e) = enabled {
@@ -369,6 +392,20 @@ pub fn set_anonymous(state: S, enabled: Option<bool>, project: Option<String>, h
             s.anonymous_projects.retain(|x| x != &p);
             if h {
                 s.anonymous_projects.push(p);
+            }
+        }
+        if let (Some(sec), Some(h)) = (section, hidden) {
+            // The choice belongs to the open workspace; other workspaces keep their own.
+            let Some(ws) = s.workspace.clone() else {
+                return Err("open a workspace first".into());
+            };
+            let shown = s.anonymous_shown.entry(ws.clone()).or_default();
+            shown.retain(|x| x != &sec);
+            if !h {
+                shown.push(sec);
+            }
+            if shown.is_empty() {
+                s.anonymous_shown.remove(&ws);
             }
         }
     }

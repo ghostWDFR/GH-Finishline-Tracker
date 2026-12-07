@@ -12,6 +12,7 @@ import { api, errorText, type Commit, type RepoStatus } from "../lib/api";
 import { relDay } from "../lib/meta";
 import { useStore } from "../lib/store";
 import { Button, Chip, InlineInput, Label, PageHeader, Panel, Spinner } from "../components/ui";
+import { NAV, canHide, hiddenSections } from "../components/Shell";
 import { revealFolder } from "./Projects";
 
 export function SettingsView() {
@@ -123,6 +124,7 @@ export function SettingsView() {
           </div>
         </Panel>
 
+        <SidebarSettings />
         <AnonymousSettings />
         <GitSync />
         <ImportObsidian />
@@ -172,6 +174,48 @@ function InvalidRecords() {
   );
 }
 
+/** Which sections the sidebar shows. Saved in workspace.md, so every workspace has its own set. */
+function SidebarSettings() {
+  const config = useStore((s) => s.snap?.config);
+  const reload = useStore((s) => s.reload);
+  const toast = useStore((s) => s.toast);
+  const hidden = hiddenSections(config);
+  const set = async (view: string, shown: boolean) => {
+    const next = NAV.map((n) => n.view as string).filter((v) => (v === view ? !shown : hidden.has(v)));
+    try {
+      // An empty list is removed from the file.
+      await api.updateConfig({ hidden_sections: next.length ? next : null });
+      await reload();
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  };
+  return (
+    <Panel title="Sidebar">
+      <div className="space-y-3 px-5 pb-5">
+        <p className="text-sm text-muted">
+          Untick the sections you do not use in this workspace. A hidden section keeps its records and its files, and agents can still work with them; you can
+          bring it back here at any time.
+        </p>
+        <ul className="grid grid-cols-2 gap-x-3 gap-y-0.5">
+          {NAV.filter((n) => canHide(n.view)).map((n) => (
+            <li key={n.view}>
+              <label className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm hover:bg-hover">
+                <input type="checkbox" className="accent-[var(--accent)]" checked={!hidden.has(n.view)} onChange={(e) => set(n.view, e.target.checked)} />
+                <span className="text-muted">{n.icon}</span>
+                <span className={hidden.has(n.view) ? "text-faint" : undefined}>{n.label}</span>
+              </label>
+            </li>
+          ))}
+        </ul>
+        <p className="text-xs text-faint">
+          {hidden.size ? `${hidden.size} hidden. Their Ctrl+number shortcuts are off; the other sections keep their numbers.` : "Every section is shown."}
+        </p>
+      </div>
+    </Panel>
+  );
+}
+
 function AnonymousSettings() {
   const projects = useRecords("project");
   const anon = useAnon();
@@ -181,7 +225,8 @@ function AnonymousSettings() {
       <div className="space-y-3 px-5 pb-5">
         <p className="text-sm text-muted">
           For streams, screenshots and screen sharing. While the mode is on (switch in the title bar), everything that belongs to the projects
-          checked below is blurred: names, tasks, repositories, documents, reports and related subscriptions.
+          checked below is blurred: names, tasks, repositories, documents, reports and related subscriptions. The Subscriptions, Income and Expenses
+          pages are blurred as a whole; each has a switch at its top if you want it to stay readable.
         </p>
         <div className={clsx("text-xs", anon.on ? "text-violet" : "text-faint")}>{anon.on ? "Anonymous mode is on." : "Anonymous mode is off."}</div>
         <ul className="max-h-64 space-y-0.5 overflow-y-auto">

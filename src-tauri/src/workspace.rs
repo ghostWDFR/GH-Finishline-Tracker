@@ -64,7 +64,7 @@ pub struct Workspace {
     recent_writes: Mutex<HashMap<PathBuf, Instant>>,
 }
 
-pub const DIRS: &[&str] = &["Projects", "Tasks/Global", "Subscriptions", "Income", "Notes", "Reports", "Archive"];
+pub const DIRS: &[&str] = &["Projects", "Tasks/Global", "Subscriptions", "Income", "Expenses", "Notes", "Reports", "Archive"];
 
 impl Workspace {
     pub fn open(root: &Path) -> Result<Self> {
@@ -233,7 +233,7 @@ impl Workspace {
             Some(Value::String(s)) if !s.is_empty() => s.clone(),
             Some(Value::Number(n)) => n.to_string(),
             _ => {
-                if matches!(kind.as_str(), "project" | "task" | "subscription" | "income" | "milestone" | "report") {
+                if matches!(kind.as_str(), "project" | "task" | "subscription" | "income" | "expense" | "milestone" | "report") {
                     issues.push("missing `id` — run Repair to assign one".into());
                 }
                 format!("path:{rel}")
@@ -257,7 +257,12 @@ impl Workspace {
             .unwrap_or(0);
         let mut computed = Map::new();
         if kind == "project" {
-            computed.insert("repositories".into(), json!(project_repositories(&fmap)));
+            let repos = project_repositories(&fmap);
+            let title = fmap.get("name").or_else(|| fmap.get("title")).and_then(Value::as_str).unwrap_or_default().to_string();
+            // What each repository is called on screen: its own name, or a fallback.
+            let labels: Map<String, Value> = repos.iter().map(|r| (r.clone(), json!(repository_label(&fmap, r, &title)))).collect();
+            computed.insert("repositories".into(), json!(repos));
+            computed.insert("repository_labels".into(), Value::Object(labels));
             computed.insert("finish_score".into(), json!(finish_score(&fmap)));
         }
         Ok(Record { id, kind, path: rel, fm: fmap, body, hash, mtime, project: None, computed, issues })
@@ -350,6 +355,16 @@ impl Workspace {
                 let stem = fsutil::safe_file_stem(&format!("{day} {title}"));
                 (self.root.join("Income"), stem, unique_id(&ids, &format!("income-{}-{}", day.replace('-', ""), fsutil::slug(&title))))
             }
+            "expense" => {
+                // One file per payment, named by the day the money left.
+                let day = fields
+                    .get("paid")
+                    .and_then(Value::as_str)
+                    .map(|s| s.get(..10).unwrap_or(s).to_string())
+                    .unwrap_or_else(|| today.clone());
+                let stem = fsutil::safe_file_stem(&format!("{day} {title}"));
+                (self.root.join("Expenses"), stem, unique_id(&ids, &format!("expense-{}-{}", day.replace('-', ""), fsutil::slug(&title))))
+            }
             "milestone" => {
                 let dir = project_dir.as_ref().map(|d| d.join("Milestones")).ok_or_else(|| anyhow!("a milestone needs a `project`"))?;
                 let pid = project.as_ref().map(|p| p.id.clone()).unwrap_or_default();
@@ -398,6 +413,7 @@ impl Workspace {
             "task" => vec![("status", json!("todo")), ("priority", json!("medium")), ("created", json!(today))],
             "subscription" => vec![("status", json!("active")), ("currency", json!("USD")), ("billing_period", json!("monthly"))],
             "income" => vec![("currency", json!("USD")), ("received", json!(today))],
+            "expense" => vec![("currency", json!("USD")), ("paid", json!(today))],
             "milestone" => vec![("status", json!("planned"))],
             "report" => vec![("kind", json!("analysis")), ("created", json!(today))],
             _ => vec![("created", json!(today))],
@@ -676,6 +692,45 @@ impl Workspace {
         hits.into_iter().take(limit).map(|(_, v)| v).collect()
     }
 
+    /// Give a linked repository its own display name, or remove it with `None` / an empty name.
+    /// Only the name changes: the path, the project it belongs to and agent access stay as they are.
+    pub fn rename_repository(&self, project: &str, path: &str, name: Option<&str>) -> Result<Record> {
+        let snap = self.scan();
+        let p = snap
+            .records
+            .iter()
+            .find(|r| r.kind == "project" && r.id == project)
+            .ok_or_else(|| anyhow!("project `{project}` not found"))?;
+        let key = repo_key(path);
+        let stored = project_repositories(&p.fm)
+            .into_iter()
+            .find(|r| repo_key(r) == key)
+            .ok_or_else(|| anyhow!("`{path}` is not linked to project `{project}`"))?;
+        let name = name.map(str::trim).filter(|n| !n.is_empty());
+        if let Some(n) = name {
+            if n.chars().count() > schema::REPOSITORY_NAME_MAX {
+                bail!("the name is longer than {} characters; choose a shorter one", schema::REPOSITORY_NAME_MAX);
+            }
+            if n.chars().any(char::is_control) {
+                bail!("the name must be one line of plain text");
+            }
+        }
+        // Names of repositories that are no longer linked are dropped on the way.
+        let linked: Vec<String> = project_repositories(&p.fm);
+        let mut names: Map<String, Value> = p
+            .fm
+            .get("repository_names")
+            .and_then(Value::as_object)
+            .map(|m| m.iter().filter(|(k, _)| repo_key(k) != key && linked.iter().any(|r| repo_key(r) == repo_key(k))).map(|(k, v)| (k.clone(), v.clone())).collect())
+            .unwrap_or_default();
+        if let Some(n) = name {
+            names.insert(stored, json!(n));
+        }
+        let mut ch = Map::new();
+        ch.insert("repository_names".into(), if names.is_empty() { Value::Null } else { Value::Object(names) });
+        self.update(&p.id, ch, None, Some(&p.hash))
+    }
+
     /// Link a local folder (usually a Git repository) to a project: to `project` when given,
     /// otherwise to a new project named `new_name` (default: the folder name). Only the path is
     /// recorded; nothing in the folder is read or changed. Linking never grants agent access —
@@ -724,6 +779,39 @@ impl Workspace {
             }
         };
         Ok((rec, stored))
+    }
+}
+
+/// The same folder written in different ways (slashes, case, trailing slash) is one repository.
+fn repo_key(p: &str) -> String {
+    p.trim().replace('\\', "/").trim_end_matches('/').to_lowercase()
+}
+
+/// The display name the owner gave to a linked repository (`repository_names` in project.md).
+pub fn repository_name(f: &Map<String, Value>, path: &str) -> Option<String> {
+    let key = repo_key(path);
+    f.get("repository_names")
+        .and_then(Value::as_object)?
+        .iter()
+        .find(|(k, _)| repo_key(k) == key)
+        .and_then(|(_, v)| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// What a linked repository is called on screen: its own name when it has one; otherwise the
+/// project's name, or the folder's name when the project has several repositories (so they can
+/// be told apart).
+pub fn repository_label(f: &Map<String, Value>, path: &str, project_title: &str) -> String {
+    if let Some(name) = repository_name(f, path) {
+        return name;
+    }
+    let folder = path.replace('\\', "/").trim_end_matches('/').rsplit('/').next().unwrap_or_default().to_string();
+    if project_repositories(f).len() > 1 && !folder.is_empty() {
+        folder
+    } else {
+        project_title.to_string()
     }
 }
 
@@ -846,6 +934,8 @@ pub fn infer_kind(rel: &str) -> String {
         "subscription"
     } else if has("income") {
         "income"
+    } else if has("expenses") {
+        "expense"
     } else if has("milestones") {
         "milestone"
     } else if has("reports") {
@@ -967,6 +1057,59 @@ mod tests {
     }
 
     #[test]
+    fn repositories_can_have_their_own_names() {
+        let (_d, w) = ws();
+        let a = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let b = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let (p, first) = w.link_repository(&a.path().to_string_lossy(), None, Some("App")).unwrap();
+        // One repository without a name is called like its project.
+        assert_eq!(p.computed["repository_labels"][&first], "App");
+        let (p, second) = w.link_repository(&b.path().to_string_lossy(), Some("app"), None).unwrap();
+        // Several without names: each is called like its folder, so they differ.
+        let folder = |s: &str| s.rsplit('/').next().unwrap().to_string();
+        assert_eq!(p.computed["repository_labels"][&first], folder(&first).as_str());
+        assert_eq!(p.computed["repository_labels"][&second], folder(&second).as_str());
+
+        // Naming one leaves the other, the paths and the body alone. The path may be spelled differently.
+        let p = w.rename_repository("app", &format!("{}\\", first.replace('/', "\\").to_uppercase()), Some("  Dev  ")).unwrap();
+        assert_eq!(p.computed["repository_labels"][&first], "Dev");
+        assert_eq!(p.computed["repository_labels"][&second], folder(&second).as_str());
+        assert_eq!(project_repositories(&p.fm), vec![first.clone(), second.clone()]);
+        assert_eq!(repository_name(&p.fm, &first).as_deref(), Some("Dev"));
+        assert!(p.body.contains("## Finish line"));
+        let p = w.rename_repository("app", &second, Some("Public")).unwrap();
+        assert_eq!(p.fm["repository_names"].as_object().unwrap().len(), 2);
+
+        // An empty name removes it; the last one removes the field.
+        let p = w.rename_repository("app", &first, Some(" ")).unwrap();
+        assert_eq!(p.computed["repository_labels"][&first], folder(&first).as_str());
+        let p = w.rename_repository("app", &second, None).unwrap();
+        assert!(p.fm.get("repository_names").is_none());
+
+        // Refused: a folder that is not linked, an unknown project, a name that is too long or has line breaks.
+        assert!(w.rename_repository("app", "D:/not/linked", Some("X")).is_err());
+        assert!(w.rename_repository("missing", &first, Some("X")).is_err());
+        assert!(w.rename_repository("app", &first, Some(&"x".repeat(61))).is_err());
+        assert!(w.rename_repository("app", &first, Some("two\nlines")).is_err());
+    }
+
+    #[test]
+    fn task_card_colors() {
+        let (_d, w) = ws();
+        let t = w.create("task", obj(json!({"title": "T", "color": "blue"})), "").unwrap();
+        assert_eq!(t.str("color"), Some("blue"));
+        // Moving between columns keeps the colour; null removes it; unknown names are refused.
+        let t = w.update(&t.id, obj(json!({"status": "in_progress"})), None, None).unwrap();
+        assert_eq!(t.str("color"), Some("blue"));
+        assert_eq!(t.str("status"), Some("in_progress"));
+        let t = w.update(&t.id, obj(json!({"color": "green"})), None, None).unwrap();
+        assert_eq!((t.str("color"), t.str("status"), t.str("priority")), (Some("green"), Some("in_progress"), Some("medium")));
+        assert!(w.update(&t.id, obj(json!({"color": "#ff0000"})), None, None).is_err());
+        let t = w.update(&t.id, obj(json!({"color": null})), None, None).unwrap();
+        assert!(t.fm.get("color").is_none());
+    }
+
+    #[test]
     fn income_entries() {
         let (_d, w) = ws();
         let r = w.create("income", obj(json!({"title": "Salary", "amount": 1500, "currency": "USD", "received": "2026-03-05", "category": "Salary"})), "").unwrap();
@@ -983,6 +1126,31 @@ mod tests {
         assert!(w.update(&r.id, obj(json!({"received": "yesterday"})), None, None).is_err());
         // A file dropped into Income/ without a type is still read as income.
         assert_eq!(infer_kind("Income/2026-01-01 Gift.md"), "income");
+    }
+
+    #[test]
+    fn expense_entries() {
+        let (_d, w) = ws();
+        let r = w.create("expense", obj(json!({"title": "Graphics tablet", "amount": 320, "currency": "EUR", "paid": "2026-03-05", "category": "Hardware", "payee": "Shop"})), "").unwrap();
+        assert_eq!(r.kind, "expense");
+        assert_eq!(r.path, "Expenses/2026-03-05 Graphics tablet.md");
+        assert_eq!(r.id, "expense-20260305-graphics-tablet");
+        // Defaults: today and USD. The folder exists in a new workspace.
+        let r2 = w.create("expense", obj(json!({"title": "Domain", "amount": 12})), "").unwrap();
+        assert_eq!(r2.str("currency"), Some("USD"));
+        assert_eq!(r2.str("paid"), Some(fsutil::today().as_str()));
+        assert!(w.root.join("Expenses").is_dir());
+        // Validation: amount must be a non-negative number, paid a date.
+        assert!(w.create("expense", obj(json!({"title": "X", "amount": "a lot"})), "").is_err());
+        assert!(w.update(&r.id, obj(json!({"amount": -5})), None, None).is_err());
+        assert!(w.update(&r.id, obj(json!({"paid": "yesterday"})), None, None).is_err());
+        // `paid` means a date only on expenses: other records keep their own meaning of the word.
+        let t = w.create("task", obj(json!({"title": "T", "paid": true})), "").unwrap();
+        assert!(t.issues.is_empty(), "{:?}", t.issues);
+        // A file dropped into Expenses/ without a type is still read as an expense.
+        assert_eq!(infer_kind("Expenses/2026-01-01 Coffee.md"), "expense");
+        let snap = w.scan();
+        assert!(snap.issues.is_empty(), "{:?}", snap.issues);
     }
 
     #[test]

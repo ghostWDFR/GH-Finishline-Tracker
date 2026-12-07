@@ -1,5 +1,5 @@
 import { motion } from "motion/react";
-import { Archive, CalendarDays, ExternalLink, FileCode2, FolderKanban, Gauge, Hash, Tag, Trash2, X, AlertTriangle } from "lucide-react";
+import { Archive, Ban, CalendarDays, Palette as PaletteIcon, ExternalLink, FileCode2, FolderKanban, Gauge, Hash, Tag, Trash2, X, AlertTriangle } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, errorText } from "../lib/api";
 import {
@@ -14,8 +14,7 @@ import {
   TASK_STATUSES,
   title,
   today,
-  isOverdue,
-} from "../lib/meta";
+  isOverdue, TASK_COLORS, taskColor, taskColorLabel } from "../lib/meta";
 import { useRecord, useRecords, useStore } from "../lib/store";
 import { anonCls, useAnon } from "../lib/anon";
 import { isLetter } from "../lib/keys";
@@ -78,6 +77,7 @@ function TaskPanelBody({ id }: { id: string }) {
   const status = str(rec, "status") || "todo";
   const prio = str(rec, "priority") || "medium";
   const due = str(rec, "due");
+  const color = taskColor[str(rec, "color")] ? str(rec, "color") : "";
   const [confirmDelete, setConfirmDelete] = useState(false);
   const removeTask = async () => {
     setConfirmDelete(false);
@@ -138,6 +138,33 @@ function TaskPanelBody({ id }: { id: string }) {
                 icon: <span className="size-1.5 rounded-full" style={{ background: priorityColor[p] }} />,
               }))}
             />
+            <span className="flex items-center gap-2 text-muted">
+              <PaletteIcon size={14} /> Card color
+            </span>
+            <div className="flex items-center gap-1.5" role="radiogroup" aria-label="Card color">
+              <button
+                role="radio"
+                aria-checked={!color}
+                title="Default card"
+                aria-label="Default card"
+                onClick={() => color && patch(id, { color: null })}
+                className={clsx("grid size-6 place-items-center rounded-full border text-faint transition-colors hover:text-text", !color ? "border-text text-text" : "border-line")}
+              >
+                <Ban size={13} />
+              </button>
+              {TASK_COLORS.map((c) => (
+                <button
+                  key={c}
+                  role="radio"
+                  aria-checked={color === c}
+                  title={taskColorLabel[c]}
+                  aria-label={taskColorLabel[c]}
+                  onClick={() => color !== c && patch(id, { color: c })}
+                  className={clsx("size-6 rounded-full border-2 transition-transform hover:scale-110", color === c ? "border-text" : "border-transparent")}
+                  style={{ background: taskColor[c] }}
+                />
+              ))}
+            </div>
             <span className="flex items-center gap-2 text-muted">
               <FolderKanban size={14} /> Project
             </span>

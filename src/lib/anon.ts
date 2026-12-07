@@ -5,6 +5,9 @@ import { useStore } from "./store";
 
 const NONE: string[] = [];
 
+/** Pages about money: each can be blurred as a whole in anonymous mode (and is, by default). */
+export type MoneySection = "subscriptions" | "income" | "expenses";
+
 /** Class for anything that may need hiding: "anon" animates the blur in/out. */
 export const anonCls = (hidden: boolean) => (hidden ? "anon is-hidden" : "anon");
 
@@ -15,13 +18,20 @@ export const anonCls = (hidden: boolean) => (hidden ? "anon is-hidden" : "anon")
 export function useAnon() {
   const on = useStore((s) => !!s.info?.settings.anonymous_mode);
   const ids = useStore((s) => s.info?.settings.anonymous_projects ?? NONE);
+  // Each workspace has its own list; one that is not listed hides every money page.
+  const shown = useStore((s) => s.info?.settings.anonymous_shown?.[s.info.settings.workspace ?? ""] ?? NONE);
   return useMemo(() => {
     const set = new Set(ids);
+    const sectionMarked = (section: MoneySection) => !shown.includes(section);
     const hidden = (projectId?: string | null) => on && !!projectId && set.has(projectId);
     return {
       on,
       marked: set,
       hidden,
+      /** Is this money page set to be hidden in anonymous mode? */
+      sectionMarked,
+      /** True when the mode is on and the page is hidden: blur its amounts. */
+      section: (section: MoneySection) => on && sectionMarked(section),
       cls: (projectId?: string | null) => anonCls(hidden(projectId)),
       /** Any record: its own project, or itself when it is a project. */
       rec: (r?: RecordT | null) => !!r && hidden(r.type === "project" ? r.id : r.project),
@@ -30,5 +40,5 @@ export function useAnon() {
       /** Agent activity lines mention ids like `project=my-game` or `id=task-my-game-001`. */
       activity: (a: Activity) => on && [...set].some((id) => a.summary.includes(`=${id}`) || a.summary.includes(`-${id}-`)),
     };
-  }, [on, ids]);
+  }, [on, ids, shown]);
 }

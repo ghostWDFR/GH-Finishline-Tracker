@@ -15,6 +15,7 @@ import {
   priorityLabel,
   projectPriorityLabel,
   projectRepos,
+  repoLabel,
   relDay,
   sortProjects,
   statusLabel,
@@ -266,11 +267,12 @@ function PriorityWork({ tasks, projects }: { tasks: RecordT[]; projects: RecordT
 
 function MoneyCard({ subs }: { subs: SubSummary | null }) {
   const go = useStore((s) => s.go);
+  const anon = useAnon();
   if (!subs) return null;
   const main = subs.total ?? (subs.by_currency[0] ? { monthly: subs.by_currency[0].monthly, yearly: subs.by_currency[0].yearly, currency: subs.by_currency[0].currency } : null);
   return (
     <Panel title="Recurring costs" action={<button className="text-xs text-muted hover:text-text" onClick={() => go({ view: "subscriptions" })}>Subscriptions</button>}>
-      <div className="px-5 pb-4">
+      <div className={clsx("px-5 pb-4", anonCls(anon.section("subscriptions")))}>
         {main ? (
           <>
             <div className="flex items-baseline gap-2">
@@ -315,7 +317,7 @@ function RepoPulse({ projects }: { projects: RecordT[] }) {
       ) : (
         <ul className="px-2 pb-2">
           {repos.map(({ p, r }) => (
-            <PulseRow key={p.id + r} name={title(p)} path={r} hidden={anon.hidden(p.id)} onClick={() => go({ view: "project", id: p.id })} />
+            <PulseRow key={p.id + r} name={repoLabel(p, r)} path={r} hidden={anon.hidden(p.id)} onClick={() => go({ view: "project", id: p.id })} />
           ))}
         </ul>
       )}

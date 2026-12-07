@@ -1,4 +1,5 @@
 import { anonCls, useAnon } from "../lib/anon";
+import { AnonSection } from "../components/AnonSection";
 import { motion } from "motion/react";
 import clsx from "clsx";
 import { CreditCard, Plus, Trash2, X } from "lucide-react";
@@ -44,6 +45,7 @@ export function Subscriptions() {
         subtitle="Recurring tools and services. Costs in different currencies are only combined with your own exchange rates."
         actions={
           <>
+            <AnonSection section="subscriptions" label="Subscriptions" />
             <Button onClick={() => setRates(true)}>Exchange rates</Button>
             <Button variant="primary" icon={<Plus size={15} />} onClick={() => setEditing("new")}>
               Add subscription
@@ -57,7 +59,7 @@ export function Subscriptions() {
             Each subscription is a Markdown file in Subscriptions/. Track price, billing period and next payment date.
           </Empty>
         ) : (
-          <div className="grid grid-cols-[minmax(0,1fr)_340px] gap-5 max-[1200px]:grid-cols-1">
+          <div className={clsx("grid grid-cols-[minmax(0,1fr)_340px] gap-5 max-[1200px]:grid-cols-1", anonCls(anon.section("subscriptions")))}>
             <div className="space-y-5">
               <div className="grid grid-cols-3 gap-4">
                 <Figure label="Per month" value={main ? money(main.monthly, (main as { currency: string }).currency) : "—"} />

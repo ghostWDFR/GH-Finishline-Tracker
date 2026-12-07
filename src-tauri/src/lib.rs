@@ -74,6 +74,8 @@ pub fn run_app() {
             commands::subscription_summary,
             commands::subscription_spending,
             commands::income_summary,
+            commands::expense_summary,
+            commands::rename_repository,
             commands::repo_status,
             commands::repo_commits,
             commands::repo_activity,

@@ -3,10 +3,10 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { AnimatePresence, motion } from "motion/react";
 import clsx from "clsx";
-import { Code2, FolderOpen, FolderPlus, GitBranch, Plus, GitCommitHorizontal, RefreshCw, ShieldCheck, ShieldOff, SquareTerminal, Unlink } from "lucide-react";
+import { Code2, FolderOpen, FolderPlus, GitBranch, Pencil, Plus, GitCommitHorizontal, RefreshCw, ShieldCheck, ShieldOff, SquareTerminal, Unlink } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { api, errorText, type Commit, type RecordT, type RepoStatus } from "../lib/api";
-import { daysBetween, normRepo, projectRepos, relDay, shortDate, title, today } from "../lib/meta";
+import { daysBetween, normRepo, projectRepos, relDay, repoCustomName, repoLabel, repoNamesWithout, shortDate, title, today } from "../lib/meta";
 import { refreshRepo, useRemoteCheck, useRepoStatus } from "../lib/repos";
 import { useRecords, useStore } from "../lib/store";
 import { Button, Chip, Empty, IconButton, Label, Modal, PageHeader, Select, Spinner, spring } from "../components/ui";
@@ -132,6 +132,8 @@ export async function unlinkRepo(p: RecordT, r: string, patch: (id: string, c: R
   const list = Array.isArray(p.fm.repositories) ? (p.fm.repositories as unknown[]).map(String) : [];
   const rest = list.filter((x) => normRepo(x) !== normRepo(r));
   const changes: Record<string, unknown> = { repositories: rest.length ? rest : null };
+  // Its display name goes with it.
+  if (p.fm.repository_names) changes.repository_names = repoNamesWithout(p, r);
   if (normRepo(String(p.fm.repository ?? "")) === normRepo(r)) changes.repository = null;
   if (normRepo(String(p.fm.path ?? "")) === normRepo(r)) changes.path = null;
   await patch(p.id, changes);
@@ -317,6 +319,24 @@ export function RepoCard({ path, projectName, projectId, onRemove, expanded }: {
   const toast = useStore((s) => s.toast);
   const go = useStore((s) => s.go);
   const shared = approved.some((a) => normRepo(a) === normRepo(path));
+  const reload = useStore((s) => s.reload);
+  // The repository's own name when the owner gave it one; otherwise a fallback from the core.
+  const owner = owners[0];
+  const label = owner ? repoLabel(owner, path) : projectName;
+  const customName = owner ? repoCustomName(owner, path) : "";
+  const [renaming, setRenaming] = useState(false);
+  const [draft, setDraft] = useState("");
+  const rename = async () => {
+    setRenaming(false);
+    if (!owner || draft.trim() === customName) return;
+    try {
+      await api.renameRepository(owner.id, path, draft.trim());
+      await reload();
+      toast(draft.trim() ? `Repository renamed to ${draft.trim()}` : "Custom name removed", "ok");
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  };
   const [open, setOpen] = useState(!!expanded);
   const [commits, setCommits] = useState<Commit[] | null>(null);
   const [spinning, setSpinning] = useState(false);
@@ -347,13 +367,41 @@ export function RepoCard({ path, projectName, projectId, onRemove, expanded }: {
         </div>
         <div className={clsx("min-w-0 flex-1", anonCls(hide))}>
           <div className="flex items-center gap-2">
-            {projectId ? (
+            {renaming ? (
+              <input
+                autoFocus
+                className="field display !h-7 !w-56 !py-0 text-md font-semibold"
+                value={draft}
+                maxLength={60}
+                placeholder={projectName}
+                aria-label="Repository name"
+                onChange={(e) => setDraft(e.target.value)}
+                onBlur={rename}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") rename();
+                  if (e.key === "Escape") setRenaming(false);
+                }}
+              />
+            ) : projectId ? (
               <button className="display text-md font-semibold hover:text-accent" onClick={() => go({ view: "project", id: projectId })}>
-                {projectName}
+                {label}
               </button>
             ) : (
-              <span className="display text-md font-semibold">{projectName}</span>
+              <span className="display text-md font-semibold">{label}</span>
             )}
+            {!renaming && owner && !hide && (
+              <IconButton
+                label={customName ? "Rename repository" : "Give this repository its own name"}
+                className="!size-6"
+                onClick={() => {
+                  setDraft(customName);
+                  setRenaming(true);
+                }}
+              >
+                <Pencil size={13} />
+              </IconButton>
+            )}
+            {!renaming && label !== projectName && <span className="truncate text-xs text-muted">in {projectName}</span>}
             {status?.is_repo && status.branch && <Chip color="var(--p3)">{status.branch}</Chip>}
             {status && !status.exists && <Chip color="var(--p1)">Folder not found</Chip>}
             {status?.exists && !status.is_repo && <Chip>Not a Git repository</Chip>}
