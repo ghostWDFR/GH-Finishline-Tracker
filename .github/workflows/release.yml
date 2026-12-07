@@ -1,0 +1,213 @@
+name: Release
+
+# Runs only when started by hand: Actions tab -> Release -> Run workflow.
+# It builds the version written in package.json for Windows and Linux and creates a draft
+# release with the archives. Nothing is public until you publish the draft.
+on:
+  workflow_dispatch:
+    inputs:
+      create_release:
+        description: Create a draft release (switch off to only build and check)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    name: Read version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read and check the version
+        id: read
+        run: |
+          package=$(node -p "require('./package.json').version")
+          tauri=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          cargo=$(sed -n '/^\[package\]/,/^\[/{s/^version *= *"\(.*\)"/\1/p}' src-tauri/Cargo.toml | head -n 1)
+          echo "package.json $package, tauri.conf.json $tauri, Cargo.toml $cargo"
+          if [ "$package" != "$tauri" ] || [ "$package" != "$cargo" ]; then
+            echo "::error::The version is not the same in package.json, tauri.conf.json and Cargo.toml."
+            exit 1
+          fi
+          echo "version=$package" >> "$GITHUB_OUTPUT"
+
+      - name: Make sure this version is not released yet
+        if: inputs.create_release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "v${{ steps.read.outputs.version }}" > /dev/null 2>&1; then
+            echo "::error::A release or draft v${{ steps.read.outputs.version }} already exists. Raise the version, or delete that draft first."
+            exit 1
+          fi
+
+  windows:
+    name: Windows
+    needs: version
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Check types
+        run: pnpm typecheck
+
+      - name: Run Rust tests
+        working-directory: src-tauri
+        run: cargo test
+
+      - name: Build
+        run: pnpm tauri build --no-bundle
+
+      - name: Pack
+        shell: pwsh
+        run: |
+          $dir = "GH Finishline Tracker v$env:VERSION"
+          New-Item -ItemType Directory -Force "out/$dir" | Out-Null
+          Copy-Item "src-tauri/target/release/GH Finishline Tracker.exe" "out/$dir/"
+          (Get-Content packaging/README-windows.txt -Raw).Replace('{version}', $env:VERSION) | Set-Content "out/$dir/README.txt" -NoNewline
+          Copy-Item LICENSE "out/$dir/LICENSE.txt"
+          Push-Location out
+          7z a -tzip -mx=9 "../GH-Finishline-Tracker-v$env:VERSION-windows-x64.zip" "$dir"
+          Pop-Location
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: GH-Finishline-Tracker-v${{ env.VERSION }}-windows-x64.zip
+          retention-days: 14
+          if-no-files-found: error
+
+  linux:
+    name: Linux
+    needs: version
+    # An older Ubuntu, so the binary also starts on distributions with an older glibc.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
+            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm tauri build --no-bundle
+
+      - name: Pack
+        run: |
+          dir="gh-finishline-tracker-v$VERSION"
+          mkdir -p "out/$dir"
+          cp "src-tauri/target/release/GH Finishline Tracker" "out/$dir/gh-finishline-tracker"
+          chmod +x "out/$dir/gh-finishline-tracker"
+          sed "s/{version}/$VERSION/g" packaging/README-linux.txt > "out/$dir/README.txt"
+          cp LICENSE "out/$dir/LICENSE.txt"
+          tar -C out -czf "GH-Finishline-Tracker-v$VERSION-linux-x64.tar.gz" "$dir"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-x64
+          path: GH-Finishline-Tracker-v${{ env.VERSION }}-linux-x64.tar.gz
+          retention-days: 14
+          if-no-files-found: error
+
+  release:
+    name: Draft release
+    needs: [version, windows, linux]
+    # The Windows build is required. If only the Linux build failed, the draft is still
+    # created without the Linux archive, and the failed job shows why.
+    if: ${{ always() && inputs.create_release && needs.windows.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+          merge-multiple: true
+
+      - name: Write checksums
+        working-directory: files
+        run: |
+          sha256sum GH-Finishline-Tracker-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create the draft release
+        working-directory: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LINUX_RESULT: ${{ needs.linux.result }}
+        run: |
+          {
+            echo "## Download"
+            echo
+            echo "- **Windows 10 / 11:** \`GH-Finishline-Tracker-v$VERSION-windows-x64.zip\`. Unpack it and run the exe; there is no installer."
+            if [ "$LINUX_RESULT" = "success" ]; then
+              echo "- **Linux x64 (experimental):** \`GH-Finishline-Tracker-v$VERSION-linux-x64.tar.gz\`. Needs WebKitGTK 4.1; see README.txt inside."
+            fi
+            echo
+            echo "\`SHA256SUMS.txt\` lists the checksums of the archives."
+            echo
+            echo "## What changed"
+            echo
+            echo "- "
+          } > notes.md
+          gh release create "v$VERSION" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "v$VERSION" \
+            --notes-file notes.md \
+            --draft \
+            GH-Finishline-Tracker-* SHA256SUMS.txt
+          if [ "$LINUX_RESULT" != "success" ]; then
+            echo "::warning::The Linux build did not succeed, so the draft has no Linux archive."
+          fi
