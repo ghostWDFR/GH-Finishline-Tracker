@@ -579,7 +579,7 @@ function Column({ status, count, children, onAdd, highlight }: { status: string;
           <Plus size={14} />
         </IconButton>
       </div>
-      <div data-flip-scope className="flex min-h-16 flex-1 flex-col gap-2 overflow-y-auto px-2 pb-2">{children}</div>
+      <div data-flip-scope className="scroll-visible flex min-h-16 flex-1 flex-col gap-2 overflow-y-auto px-2 pb-2">{children}</div>
     </div>
   );
 }

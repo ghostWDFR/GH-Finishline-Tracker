@@ -332,6 +332,10 @@ button {
 *:hover {
   scrollbar-color: var(--line) transparent;
 }
+/* A list whose scrollbar takes room beside the content shows it without hover */
+.scroll-visible {
+  scrollbar-color: var(--line) transparent;
+}
 
 .tabular {
   font-variant-numeric: tabular-nums;
