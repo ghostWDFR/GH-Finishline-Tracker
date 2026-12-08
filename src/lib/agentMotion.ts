@@ -30,8 +30,15 @@ interface Seen {
   clip: DOMRect | null;
 }
 
-/** Cards in the air: a card moved again before it landed continues from where it is. */
-const flying = new Map<string, { ghost: HTMLElement; el: HTMLElement }>();
+/** A card in the air: the copy that is seen flying, the hidden card it stands for, and its place. */
+interface Flight {
+  ghost: HTMLElement;
+  el: HTMLElement;
+  to: DOMRect;
+}
+
+/** Cards in the air. What happens to them when the next change arrives is in `keepFlights`. */
+const flying = new Map<string, Flight>();
 
 let paused = false;
 /** Called by a view while the user drags a card: outside changes are then drawn without motion. */
@@ -71,9 +78,15 @@ export function showExternalChange(commit: () => void, touched: Set<string>) {
   flushSync(commit);
   const later = new Set<string>(); // outlined when their own animation ends
   if (!still) {
-    for (const air of flying.values()) land(air);
-    flying.clear();
-    play(first, capture(), later);
+    const kept = keepFlights();
+    const last = capture();
+    // A flight that goes on is not a new move, and its card is outlined when it lands.
+    for (const id of kept) {
+      first.delete(id);
+      last.delete(id);
+      later.add(id);
+    }
+    play(first, last, later);
   }
   document.querySelectorAll<HTMLElement>("[data-rec], [data-flip]").forEach((el) => {
     const id = el.dataset.rec ?? el.dataset.flip!;
@@ -145,9 +158,41 @@ function ghostOf(el: HTMLElement, rect: DOMRect): HTMLElement {
   return ghost;
 }
 
-function land(air: { ghost: HTMLElement; el: HTMLElement }) {
+function land(air: Flight) {
   air.ghost.remove();
   air.el.style.visibility = "";
+}
+
+/**
+ * Called when a change arrives while cards are in the air. Changes often come in a row (an agent
+ * makes several, one after another), and most of them are not about the flying card.
+ *
+ * A card whose place is still where it was heading flies on, untouched. Ending its flight and
+ * starting a new one from the point it had reached made the card stop in the air for a moment,
+ * over whatever column it was crossing, at every change that arrived on the way.
+ *
+ * A card whose place did change (it was moved again, or its neighbours shifted) is put down, and
+ * `play` sends it on from where it is. Returns the ids of the flights that go on.
+ */
+function keepFlights(): Set<string> {
+  const kept = new Set<string>();
+  for (const [id, air] of flying) {
+    const el = document.querySelector<HTMLElement>(`[data-flip="${CSS.escape(id)}"]`);
+    const rect = el?.getBoundingClientRect();
+    if (!el || !rect || Math.abs(rect.left - air.to.left) >= 1 || Math.abs(rect.top - air.to.top) >= 1) {
+      land(air);
+      flying.delete(id);
+      continue;
+    }
+    // The card may have been drawn anew: the flight then stands for the new element.
+    if (el !== air.el) {
+      air.el.style.visibility = "";
+      el.style.visibility = "hidden";
+      air.el = el;
+    }
+    kept.add(id);
+  }
+  return kept;
 }
 
 /** The card is lifted, carried across the page in a shallow arc and put down in its new place. */
@@ -165,7 +210,7 @@ function fly(id: string, from: Seen, to: Seen, delay: number) {
 
   const ghost = ghostOf(to.el, to.rect);
   to.el.style.visibility = "hidden";
-  const air = { ghost, el: to.el };
+  const air: Flight = { ghost, el: to.el, to: to.rect };
   flying.set(id, air);
 
   const anim = ghost.animate(

@@ -107,6 +107,10 @@ Sepia and Blossom.
 - **Docs and reports** in Markdown, inside the workspace.
 - **Git sync** for the workspace folder.
 - **Command line:** every agent tool is also a command for scripts.
+- **Icons and folders for tasks:** mark a task with an icon, and keep related tasks in a folder
+  that opens on the board.
+- **Tray and notices:** keep the program in the tray and let it tell you about tasks that are
+  due, payments that are close and reports from agents.
 
 ## Your data stays yours
 

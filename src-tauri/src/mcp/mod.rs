@@ -20,6 +20,22 @@ Project repositories are READ-ONLY: inspect them only with the repository tools 
 Record your work with create_task / update_task / update_project (append_log) / create_report. \
 In reports, separate confirmed findings (cite the files you read) from hypotheses and recommendations.";
 
+/// Environment variable that switches MCP off for one run of the program: `FINISHLINE_MCP=off`.
+/// For a second copy started next to the one agents work with (a test build, a recording): it
+/// then opens no port and serves no STDIO client, whatever its settings say.
+pub const SWITCH_ENV: &str = "FINISHLINE_MCP";
+
+/// What the owner is told when MCP was switched off by `SWITCH_ENV`.
+pub const SWITCHED_OFF: &str = "MCP is switched off for this run by the FINISHLINE_MCP environment variable. Start the program without it to use MCP.";
+
+pub fn switched_off() -> bool {
+    std::env::var(SWITCH_ENV).map(|v| is_off(&v)).unwrap_or(false)
+}
+
+fn is_off(value: &str) -> bool {
+    matches!(value.trim().to_ascii_lowercase().as_str(), "off" | "0" | "false" | "no")
+}
+
 /// One tool call, shown live in the app's Agents screen.
 #[derive(Debug, Clone, Serialize)]
 pub struct Activity {
@@ -120,5 +136,20 @@ pub fn handle_payload(host: &dyn Host, payload: &Value, transport: &str, client:
             (!out.is_empty()).then(|| Value::Array(out))
         }
         other => handle(host, other, transport, client),
+    }
+}
+
+#[cfg(test)]
+mod switch_tests {
+    use super::is_off;
+
+    #[test]
+    fn only_a_clear_no_switches_mcp_off() {
+        for v in ["off", "OFF", " 0 ", "false", "no"] {
+            assert!(is_off(v), "{v}");
+        }
+        for v in ["", "on", "1", "true", "anything"] {
+            assert!(!is_off(v), "{v}");
+        }
     }
 }

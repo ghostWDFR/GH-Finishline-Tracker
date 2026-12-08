@@ -4,7 +4,7 @@ export type Fields = Record<string, unknown>;
 
 export interface RecordT {
   id: string;
-  type: "project" | "task" | "subscription" | "income" | "expense" | "milestone" | "report" | "doc" | "note" | string;
+  type: "project" | "task" | "group" | "subscription" | "income" | "expense" | "milestone" | "report" | "doc" | "note" | string;
   path: string;
   fm: Fields;
   body: string;
@@ -41,6 +41,26 @@ export interface Settings {
   anonymous_shown: Record<string, string[]>;
   tasks_view: "board" | "list" | "calendar";
   spending_chart: "bars" | "line";
+  /** Closing the window keeps the program running, with an icon in the system tray. */
+  close_to_tray: boolean;
+  /** Notices in the corner of the screen: tasks due or overdue, payments, reports from agents. */
+  notify_tasks: boolean;
+  notify_payments: boolean;
+  /** How many days ahead a payment is announced. */
+  notify_payment_days: number;
+  notify_reports: boolean;
+}
+
+/** The tray and notice choices `setBackground` can change; only the fields that are passed change. */
+export type Background = Partial<Pick<Settings, "close_to_tray" | "notify_tasks" | "notify_payments" | "notify_payment_days" | "notify_reports">>;
+
+/** A message in the notice window. */
+export interface Notice {
+  id: number;
+  title: string;
+  text: string;
+  /** App section a click opens. */
+  view: string | null;
 }
 
 export interface McpInfo {
@@ -204,6 +224,8 @@ export const api = {
   update: (id: string, changes: Fields, opts?: { body?: string; baseHash?: string }) =>
     invoke<RecordT>("update_record", { id, changes, body: opts?.body, baseHash: opts?.baseHash }),
   moveTask: (id: string, project: string | null) => invoke<RecordT>("move_task", { id, project }),
+  /** Moves a group's folder to another board column, with the tasks it holds there. Returns their ids. */
+  moveGroup: (id: string, from: string, to: string) => invoke<string[]>("move_group", { id, from, to }),
   remove: (id: string) => invoke<string>("delete_record", { id }),
   repair: () => invoke<string[]>("repair_workspace"),
   updateConfig: (changes: Fields) => invoke<void>("update_workspace_config", { changes }),
@@ -232,6 +254,12 @@ export const api = {
   /** Replaces the access token; clients that use the old one are refused from then on. */
   mcpNewToken: () => invoke<McpInfo>("mcp_new_token"),
   savePreferences: (p: { theme?: string; editorCommand?: string; tasksView?: string; spendingChart?: string }) => invoke<void>("save_preferences", p),
+  /** Saves the tray and notice choices and applies them at once. */
+  setBackground: (options: Background) => invoke<Settings>("set_background", { options }),
+  notices: () => invoke<Notice[]>("notices"),
+  noticeDismiss: (id: number) => invoke<void>("notice_dismiss", { id }),
+  /** Brings the main window to the front and opens the section the notice is about. */
+  noticeOpen: (id: number) => invoke<void>("notice_open", { id }),
   openInEditor: (path: string) => invoke<void>("open_in_editor", { path }),
   openTerminal: (path: string) => invoke<void>("open_terminal", { path }),
   setAnonymous: (p: { enabled?: boolean; project?: string; section?: string; hidden?: boolean }) => invoke<Settings>("set_anonymous", p),

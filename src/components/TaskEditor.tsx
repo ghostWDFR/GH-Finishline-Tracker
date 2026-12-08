@@ -1,5 +1,5 @@
 import { motion } from "motion/react";
-import { Archive, Ban, CalendarDays, Palette as PaletteIcon, ExternalLink, FileCode2, FolderKanban, Gauge, Hash, Tag, Trash2, X, AlertTriangle } from "lucide-react";
+import { Archive, Ban, CalendarDays, Palette as PaletteIcon, Shapes, ExternalLink, FileCode2, FolderKanban, Gauge, Hash, Tag, Trash2, X, AlertTriangle } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, errorText } from "../lib/api";
 import {
@@ -14,7 +14,7 @@ import {
   TASK_STATUSES,
   title,
   today,
-  isOverdue, TASK_COLORS, taskColor, taskColorLabel } from "../lib/meta";
+  isOverdue, TASK_COLORS, taskColor, taskColorLabel, TASK_ICONS, taskIconLabel } from "../lib/meta";
 import { useRecord, useRecords, useStore } from "../lib/store";
 import { anonCls, useAnon } from "../lib/anon";
 import { isLetter } from "../lib/keys";
@@ -22,6 +22,7 @@ import clsx from "clsx";
 import { Markdown } from "./Markdown";
 import { Button, Chip, Drawer, IconButton, InlineInput, Label, Modal, Segmented, Select, SpaceHint, useSpaceToConfirm } from "./ui";
 import { DatePicker } from "./DatePicker";
+import { FolderIcon, hasTaskIcon, TaskIcon } from "./TaskIcon";
 
 /** Side panel for one task. Field edits save immediately; the body saves on demand. */
 export function TaskPanel() {
@@ -45,6 +46,7 @@ function TaskPanelBody({ id }: { id: string }) {
   const reload = useStore((s) => s.reload);
   const root = useStore((s) => s.snap?.root ?? "");
   const projects = useRecords("project");
+  const groups = useRecords("group");
   const [mode, setMode] = useState<"read" | "edit">("read");
   const [draft, setDraft] = useState(rec.body);
   const baseHash = useRef(rec.hash);
@@ -78,6 +80,13 @@ function TaskPanelBody({ id }: { id: string }) {
   const prio = str(rec, "priority") || "medium";
   const due = str(rec, "due");
   const color = taskColor[str(rec, "color")] ? str(rec, "color") : "";
+  const icon = hasTaskIcon(str(rec, "icon")) ? str(rec, "icon") : "";
+  // A group that no longer exists counts as no group.
+  const group = groups.some((g) => g.id === str(rec, "group")) ? str(rec, "group") : "";
+  const groupOptions = useMemo(
+    () => [{ value: "", label: "No group" }, ...[...groups].sort((a, b) => title(a).localeCompare(title(b))).map((g) => ({ value: g.id, label: anon.hidden(g.project) ? "Hidden group" : title(g) }))],
+    [groups, anon],
+  );
   const [confirmDelete, setConfirmDelete] = useState(false);
   const removeTask = async () => {
     setConfirmDelete(false);
@@ -165,6 +174,42 @@ function TaskPanelBody({ id }: { id: string }) {
                 />
               ))}
             </div>
+            <span className="flex items-center gap-2 self-start pt-1 text-muted">
+              <Shapes size={14} /> Icon
+            </span>
+            <div className="flex flex-wrap items-center gap-1" role="radiogroup" aria-label="Icon">
+              <button
+                role="radio"
+                aria-checked={!icon}
+                data-tip="No icon"
+                aria-label="No icon"
+                onClick={() => icon && patch(id, { icon: null })}
+                className={clsx("grid size-7 place-items-center rounded-lg border text-faint transition-colors hover:text-text", !icon ? "border-text text-text" : "border-transparent")}
+              >
+                <Ban size={13} />
+              </button>
+              {TASK_ICONS.map((name) => (
+                <button
+                  key={name}
+                  role="radio"
+                  aria-checked={icon === name}
+                  data-tip={taskIconLabel[name]}
+                  aria-label={taskIconLabel[name]}
+                  onClick={() => icon !== name && patch(id, { icon: name })}
+                  className={clsx("grid size-7 place-items-center rounded-lg border transition-colors hover:bg-hover hover:text-text", icon === name ? "border-accent bg-raised text-text" : "border-transparent text-muted")}
+                >
+                  <TaskIcon name={name} size={16} />
+                </button>
+              ))}
+            </div>
+            {groups.length > 0 && (
+              <>
+                <span className="flex items-center gap-2 text-muted">
+                  <FolderIcon size={14} /> Group
+                </span>
+                <Select value={group} options={groupOptions} className="!w-56" onChange={(v) => patch(id, { group: v || null })} />
+              </>
+            )}
             <span className="flex items-center gap-2 text-muted">
               <FolderKanban size={14} /> Project
             </span>
@@ -332,6 +377,7 @@ export function QuickTask() {
   const toast = useStore((s) => s.toast);
   const route = useStore((s) => s.route);
   const projects = useRecords("project");
+  const group = useRecord(qt.group);
   const anon = useAnon();
   const [t, setT] = useState("");
   const [project, setProject] = useState("");
@@ -355,6 +401,7 @@ export function QuickTask() {
       project: project || null,
       priority,
       status: qt.status ?? "todo",
+      group: group?.id ?? null,
       due: due || null,
     });
     if (rec) {
@@ -408,7 +455,10 @@ export function QuickTask() {
             </Button>
           </div>
         </div>
-        {qt.status && <Chip className="mt-3" color={statusColor[qt.status]}>Will be added to {statusLabel[qt.status]}</Chip>}
+        <div className="mt-3 flex flex-wrap gap-2 empty:hidden">
+          {qt.status && <Chip color={statusColor[qt.status]}>Will be added to {statusLabel[qt.status]}</Chip>}
+          {group && <Chip className={anonCls(anon.hidden(group.project))}>In the group {title(group)}</Chip>}
+        </div>
       </form>
     </Modal>
   );

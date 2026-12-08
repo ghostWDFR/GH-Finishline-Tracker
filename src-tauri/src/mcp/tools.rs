@@ -9,7 +9,7 @@ use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-pub const TOOLS_VERSION: &str = "1.8.0";
+pub const TOOLS_VERSION: &str = "1.9.0";
 
 /// What a tool call may touch.
 pub struct Ctx {
@@ -85,6 +85,8 @@ pub fn definitions() -> Vec<Value> {
         "status": e(schema::TASK_STATUSES, "Task status"),
         "priority": e(schema::TASK_PRIORITIES, "Task priority"),
         "color": e(schema::TASK_COLORS, "Colour of the task card, a visual label the owner chooses. Set it only when asked; it does not mean status or priority."),
+        "icon": e(schema::TASK_ICONS, "Icon that shows what kind of work the task is"),
+        "group": s("Id of the task group (folder) to keep the task in, from list_task_groups; null takes it out"),
         "due": s("Due date YYYY-MM-DD"),
         "tags": arr("Tags"),
         "estimate": s("Estimated effort, e.g. 2h, 3d"),
@@ -173,6 +175,7 @@ pub fn definitions() -> Vec<Value> {
             "status": e(schema::TASK_STATUSES, "Status"),
             "priority": e(schema::TASK_PRIORITIES, "Priority"),
             "tag": s("Tag"),
+            "group": s("Task group id, or `none` for tasks outside groups"),
             "due_before": s("YYYY-MM-DD"),
             "overdue": json!({"type": "boolean", "description": "Only overdue open tasks"}),
             "include_archived": json!({"type": "boolean"}),
@@ -183,6 +186,29 @@ pub fn definitions() -> Vec<Value> {
         tool("update_task", "Update task", "Change task fields and/or body. Pass only what changes; null removes a field.", obj(with_id(&task_fields, "Task id"), &["id"]), false, false),
         tool("move_task", "Move task", "Move a task to another project (its file moves too) or to global tasks. The id stays the same.", obj(json!({"id": s("Task id"), "project": s("Target project id; omit or empty for global")}), &["id"]), false, false),
         tool("archive_task", "Archive task", "Set a task's status to archived (the file is kept).", obj(json!({"id": s("Task id")}), &["id"]), false, false),
+        tool("list_task_groups", "List task groups", "Task groups: folders the owner keeps related tasks in on the board. Each comes with the number of open tasks in it.", obj(json!({
+            "project": s("Only groups made for this project id, or `global` for groups without a project"),
+        }), &[]), true, false),
+        tool("get_task_group", "Get task group", "One task group with the tasks kept in it.", obj(json!({"id": s("Group id"), "include_archived": json!({"type": "boolean", "description": "Also list archived tasks of the group"})}), &["id"]), true, false),
+        tool("create_task_group", "Create task group", "Create a folder for related tasks. Put tasks into it with the `group` field of create_task / update_task. Check list_task_groups first to avoid duplicates.", obj(json!({
+            "title": s("Name of the folder"),
+            "project": s("Project id the group is made for; omit for a group of the whole workspace"),
+            "color": e(schema::TASK_COLORS, "Colour of the folder. Set it only when asked."),
+            "column": e(schema::TASK_STATUSES, "Board column the empty folder waits in until it has a task; default todo"),
+        }), &["title"]), false, false),
+        tool("update_task_group", "Update task group", "Rename a task group, change the colour of its folder or the column its empty folder waits in. Pass only what changes; null removes a field. The tasks in it are not touched.", obj(json!({
+            "id": s("Group id"),
+            "title": s("New name of the folder"),
+            "color": e(schema::TASK_COLORS, "Colour of the folder. Set it only when asked."),
+            "column": e(schema::TASK_STATUSES, "Board column the folder waits in while the group has no task"),
+            "expected_version": s("The `version` from the last read; the change is refused when the file changed since"),
+        }), &["id"]), false, false),
+        tool("move_task_group", "Move task group", "Move a group's folder from one board column to another: every task of the group with the status `from` gets the status `to`. Tasks of the group in other columns stay where they are.", obj(json!({
+            "id": s("Group id"),
+            "from": e(schema::TASK_STATUSES, "Column the folder stands in now"),
+            "to": e(schema::TASK_STATUSES, "Column to move it to"),
+        }), &["id", "from", "to"]), false, false),
+        tool("delete_task_group", "Delete task group", "Delete a task group. Its tasks are kept and only leave the folder. The group's file moves to Archive/Deleted/ in the workspace, where the owner can restore it.", obj(json!({"id": s("Group id")}), &["id"]), false, true),
         // Subscriptions
         tool("list_subscriptions", "List subscriptions", "Subscriptions with monthly/yearly equivalents and next due date.", obj(json!({"status": e(schema::SUB_STATUSES, "Only this status")}), &[]), true, false),
         tool("get_subscription_summary", "Subscription summary", "Monthly and yearly recurring cost per currency and category, upcoming payments. Currencies are only combined with explicit exchange rates.", obj(json!({}), &[]), true, false),
@@ -255,7 +281,7 @@ pub fn definitions() -> Vec<Value> {
 pub fn is_write(name: &str) -> bool {
     matches!(
         name,
-        "create_project" | "update_project" | "link_repository" | "rename_repository" | "create_task" | "update_task" | "move_task" | "archive_task" | "create_subscription" | "update_subscription" | "create_income" | "update_income" | "create_expense" | "update_expense" | "create_report" | "archive_report" | "delete_report"
+        "create_project" | "update_project" | "link_repository" | "rename_repository" | "create_task" | "update_task" | "move_task" | "archive_task" | "create_task_group" | "update_task_group" | "move_task_group" | "delete_task_group" | "create_subscription" | "update_subscription" | "create_income" | "update_income" | "create_expense" | "update_expense" | "create_report" | "archive_report" | "delete_report"
     )
 }
 
@@ -326,7 +352,7 @@ fn full(r: &Record) -> Value {
 fn task_view(r: &Record, body: bool) -> Value {
     let mut v = json!({
         "id": r.id, "title": r.title(), "project": r.project, "status": r.fm.get("status"), "priority": r.fm.get("priority"),
-        "due": r.fm.get("due"), "tags": r.fm.get("tags"), "estimate": r.fm.get("estimate"), "depends_on": r.fm.get("depends_on"),
+        "due": r.fm.get("due"), "tags": r.fm.get("tags"), "icon": r.fm.get("icon"), "group": r.fm.get("group"), "estimate": r.fm.get("estimate"), "depends_on": r.fm.get("depends_on"),
         "created": r.fm.get("created"), "updated": r.fm.get("updated"), "path": r.path, "version": r.hash,
     });
     if body {
@@ -614,6 +640,11 @@ pub fn call(ctx: &Ctx, name: &str, args: &Value) -> Result<Value> {
                         .map(|t| r.fm.get("tags").and_then(Value::as_array).map(|v| v.iter().any(|x| x.as_str() == Some(t))).unwrap_or(false))
                         .unwrap_or(true)
                 })
+                .filter(|r| match a_str(a, "group") {
+                    Some("none") => r.str("group").is_none(),
+                    Some(g) => r.str("group") == Some(g),
+                    None => true,
+                })
                 .filter(|r| a_str(a, "due_before").map(|d| r.str("due").map(|x| x <= d).unwrap_or(false)).unwrap_or(true))
                 .filter(|r| {
                     !a_bool(a, "overdue")
@@ -643,6 +674,71 @@ pub fn call(ctx: &Ctx, name: &str, args: &Value) -> Result<Value> {
             by_id(&snap, &id, Some("task"))?;
             let r = ws.update(&id, fields, body.as_deref(), expected.as_deref())?;
             Ok(json!({"updated": brief(&r)}))
+        }
+        "list_task_groups" => {
+            let snap = ws.scan();
+            let open_in = |id: &str| snap.records.iter().filter(|t| t.kind == "task" && t.str("group") == Some(id) && !matches!(t.str("status"), Some("done" | "archived"))).count();
+            let out: Vec<Value> = snap
+                .records
+                .iter()
+                .filter(|r| r.kind == "group")
+                .filter(|r| match a_str(a, "project") {
+                    Some("global") => r.project.is_none(),
+                    Some(p) => r.project.as_deref() == Some(p),
+                    None => true,
+                })
+                .map(|r| json!({"id": r.id, "title": r.title(), "project": r.project, "color": r.fm.get("color"), "open_tasks": open_in(&r.id), "path": r.path, "version": r.hash}))
+                .collect();
+            Ok(json!({"count": out.len(), "groups": out}))
+        }
+        "get_task_group" => {
+            let snap = ws.scan();
+            let id = req(a, "id")?;
+            let group = by_id(&snap, id, Some("group"))?;
+            let tasks: Vec<Value> = snap
+                .records
+                .iter()
+                .filter(|r| r.kind == "task" && r.str("group") == Some(id))
+                .filter(|r| a_bool(a, "include_archived") || r.str("status") != Some("archived"))
+                .map(|r| task_view(r, false))
+                .collect();
+            let mut out = full(group);
+            out["tasks"] = json!(tasks);
+            Ok(out)
+        }
+        "update_task_group" => {
+            let id = req(a, "id")?.to_string();
+            let expected = a_str(a, "expected_version").map(str::to_string);
+            let (fields, _) = split_fields(a, &["id", "expected_version"]);
+            // Which folders are open is the owner's view of the board, and a group does not change project.
+            if let Some(other) = fields.keys().find(|k| !matches!(k.as_str(), "title" | "color" | "column")) {
+                bail!("`{other}` of a task group cannot be changed here; this tool changes title, color and column");
+            }
+            if fields.get("title").map(|t| t.as_str().map(str::trim).unwrap_or("").is_empty()).unwrap_or(false) {
+                bail!("a task group needs a title");
+            }
+            let snap = ws.scan();
+            by_id(&snap, &id, Some("group"))?;
+            let r = ws.update(&id, fields, None, expected.as_deref())?;
+            Ok(json!({"updated": brief(&r)}))
+        }
+        "move_task_group" => {
+            let (id, to) = (req(a, "id")?, req(a, "to")?);
+            let moved = ws.move_group(id, req(a, "from")?, to)?;
+            Ok(json!({"group": id, "to": to, "moved_tasks": moved}))
+        }
+        "delete_task_group" => {
+            let id = req(a, "id")?;
+            let snap = ws.scan();
+            by_id(&snap, id, Some("group"))?;
+            let released: Vec<&str> = snap.records.iter().filter(|r| r.kind == "task" && r.str("group") == Some(id)).map(|r| r.id.as_str()).collect();
+            let moved_to = ws.delete(id)?;
+            Ok(json!({"deleted": id, "moved_to": moved_to, "released_tasks": released, "note": "The tasks were kept and are outside groups now. The group's file was moved, not erased; the owner can restore it from Archive/Deleted/."}))
+        }
+        "create_task_group" => {
+            let (fields, body) = split_fields(a, &[]);
+            let r = ws.create("group", fields, body.as_deref().unwrap_or(""))?;
+            Ok(json!({"created": brief(&r)}))
         }
         "move_task" => {
             let r = ws.move_task(req(a, "id")?, a_str(a, "project"))?;
@@ -957,7 +1053,7 @@ mod tests {
         assert!(ok["content"].as_str().unwrap().contains("hi"));
         let t = call(&ctx, "create_task", &json!({"title": "From agent", "project": "p", "priority": "high"})).unwrap();
         assert_eq!(t["created"]["id"], "task-p-001");
-        assert_eq!(definitions().len(), 46);
+        assert_eq!(definitions().len(), 52);
 
         // Repository names: agents may set one through the tool, never by editing the field,
         // and neither the path nor read access changes. No read access is needed to rename.
@@ -979,6 +1075,35 @@ mod tests {
         let t = call(&ctx, "update_task", &json!({"id": "task-p-001", "color": "violet"})).unwrap();
         assert_eq!(t["updated"]["id"], "task-p-001");
         assert!(call(&ctx, "update_task", &json!({"id": "task-p-001", "color": "pink"})).is_err());
+        // Groups: an agent makes a folder and puts a task into it.
+        let g = call(&ctx, "create_task_group", &json!({"title": "Launch", "project": "p"})).unwrap();
+        assert_eq!(g["created"]["id"], "group-launch");
+        call(&ctx, "update_task", &json!({"id": "task-p-001", "group": "group-launch", "icon": "release"})).unwrap();
+        let groups = call(&ctx, "list_task_groups", &json!({})).unwrap();
+        assert_eq!((groups["count"].as_u64(), groups["groups"][0]["open_tasks"].as_u64()), (Some(1), Some(1)));
+        let inside = call(&ctx, "list_tasks", &json!({"group": "group-launch"})).unwrap();
+        assert_eq!((inside["count"].as_u64(), inside["tasks"][0]["icon"].as_str()), (Some(1), Some("release")));
+        assert_eq!(call(&ctx, "list_tasks", &json!({"group": "none"})).unwrap()["count"], 0);
+        assert!(call(&ctx, "update_task", &json!({"id": "task-p-001", "group": "group-nope"})).is_err());
+        // The rest of the group tools: read one, rename it, move its folder, delete it.
+        let one = call(&ctx, "get_task_group", &json!({"id": "group-launch"})).unwrap();
+        assert_eq!((one["fields"]["title"].as_str(), one["tasks"][0]["id"].as_str()), (Some("Launch"), Some("task-p-001")));
+        assert!(call(&ctx, "get_task_group", &json!({"id": "task-p-001"})).is_err()); // not a group
+        let renamed = call(&ctx, "update_task_group", &json!({"id": "group-launch", "title": "Launch week", "color": "green"})).unwrap();
+        assert_eq!((renamed["updated"]["id"].as_str(), renamed["updated"]["title"].as_str()), (Some("group-launch"), Some("Launch week")));
+        assert!(call(&ctx, "update_task_group", &json!({"id": "group-launch", "open": ["todo"]})).is_err());
+        assert!(call(&ctx, "update_task_group", &json!({"id": "group-launch", "title": " "})).is_err());
+        assert!(call(&ctx, "update_task_group", &json!({"id": "group-launch", "color": "pink"})).is_err());
+        let moved = call(&ctx, "move_task_group", &json!({"id": "group-launch", "from": "todo", "to": "review"})).unwrap();
+        assert_eq!(moved["moved_tasks"], json!(["task-p-001"]));
+        assert_eq!(call(&ctx, "get_task", &json!({"id": "task-p-001"})).unwrap()["fields"]["status"], "review");
+        assert!(call(&ctx, "move_task_group", &json!({"id": "group-launch", "from": "review", "to": "shelf"})).is_err());
+        let gone = call(&ctx, "delete_task_group", &json!({"id": "group-launch"})).unwrap();
+        assert_eq!(gone["released_tasks"], json!(["task-p-001"]));
+        assert_eq!(call(&ctx, "list_task_groups", &json!({})).unwrap()["count"], 0);
+        let kept = call(&ctx, "get_task", &json!({"id": "task-p-001"})).unwrap();
+        assert!(kept["fields"].get("group").is_none());
+        assert!(call(&ctx, "delete_task_group", &json!({"id": "task-p-001"})).is_err()); // not a group
 
         // Income: create, list by period, summary, update; only income ids are accepted.
         let inc = call(&ctx, "create_income", &json!({"title": "Salary", "amount": 1000, "currency": "USD", "received": "2021-02-05", "category": "Salary"})).unwrap();

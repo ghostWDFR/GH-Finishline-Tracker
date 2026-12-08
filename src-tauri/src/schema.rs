@@ -17,6 +17,15 @@ pub const TASK_PRIORITIES: &[&str] = &["critical", "high", "medium", "low", "som
 /// Preset colours a task card can be painted with. The app maps each name to a colour of the
 /// current theme; a task without `color` has the default card.
 pub const TASK_COLORS: &[&str] = &["red", "orange", "yellow", "green", "blue", "violet", "gray"];
+/// Preset icons a task can carry. The app maps each name to a drawing; a task without `icon`
+/// shows none. The names say what kind of work the task is, so they also read well in the file.
+pub const TASK_ICONS: &[&str] = &[
+    "bug", "fix", "feature", "idea", "code", "test", "docs", "design", "art", "audio", "video", "data", "build", "release", "research",
+    "review", "security", "speed", "money", "chat", "question", "star", "flag", "web",
+];
+/// A group has a folder in every board column that holds its tasks, and one in the list view.
+/// `open` of the group names the folders that are open: column names, and this word for the list.
+pub const GROUP_LIST_PLACE: &str = "list";
 /// Longest display name a linked repository can have.
 pub const REPOSITORY_NAME_MAX: usize = 60;
 
@@ -26,7 +35,7 @@ pub const BILLING_PERIODS: &[&str] = &["weekly", "monthly", "quarterly", "yearly
 pub const MILESTONE_STATUSES: &[&str] = &["planned", "active", "done", "dropped"];
 pub const REPORT_KINDS: &[&str] = &["review", "analysis", "priority-review", "tech-debt", "docs-gap", "summary", "other"];
 
-pub const RECORD_TYPES: &[&str] = &["project", "task", "subscription", "income", "expense", "milestone", "report", "doc", "note"];
+pub const RECORD_TYPES: &[&str] = &["project", "task", "group", "subscription", "income", "expense", "milestone", "report", "doc", "note"];
 
 /// Project fields an agent may NOT change through MCP: repository paths decide what agents
 /// can read, so only the owner may set them in the app.
@@ -41,7 +50,9 @@ pub fn allowed(kind: &str, field: &str) -> Option<&'static [&'static str]> {
         ("project", "complexity") => COMPLEXITIES,
         ("task", "status") => TASK_STATUSES,
         ("task", "priority") => TASK_PRIORITIES,
-        ("task", "color") => TASK_COLORS,
+        ("task", "color") | ("group", "color") => TASK_COLORS,
+        ("task", "icon") => TASK_ICONS,
+        ("group", "column") => TASK_STATUSES,
         ("subscription", "status") => SUB_STATUSES,
         ("subscription", "billing_period") => BILLING_PERIODS,
         ("milestone", "status") => MILESTONE_STATUSES,
@@ -102,6 +113,17 @@ pub fn check_field(kind: &str, field: &str, value: &Value) -> Option<String> {
                 return Some("`price` must be a number".into());
             }
         }
+        "open" if kind == "group" => {
+            let known = |v: &Value| v.as_str().map(|s| s == GROUP_LIST_PLACE || TASK_STATUSES.contains(&s)).unwrap_or(false);
+            if !value.as_array().map(|list| list.iter().all(known)).unwrap_or(false) {
+                return Some(format!("`open` must be a list of: {}, {GROUP_LIST_PLACE}", TASK_STATUSES.join(", ")));
+            }
+        }
+        "group" if kind == "task" => {
+            if !value.is_string() {
+                return Some("`group` must be the id of a task group".into());
+            }
+        }
         "tags" | "depends_on" | "projects" => {
             if !value.is_array() {
                 return Some(format!("`{field}` must be a list"));
@@ -157,11 +179,26 @@ pub fn reference() -> Value {
                     "title": "text", "project": "project id or empty for global tasks",
                     "status": TASK_STATUSES, "priority": TASK_PRIORITIES,
                     "color": {"values": TASK_COLORS, "meaning": "optional colour of the task card, chosen by the owner; it carries no status or priority"},
+                    "icon": {"values": TASK_ICONS, "meaning": "optional icon that shows what kind of work the task is"},
+                    "group": "id of the task group (folder) the task is kept in; optional",
                     "created": "date", "updated": "date", "due": "date", "tags": "list",
                     "completed": "date the task was closed; set automatically when status becomes done, removed when it is reopened",
                     "estimate": "free text, e.g. 2h, 3d", "depends_on": "list of task ids",
                     "order": "number, sort order inside a status column",
                     "refs": "list of related branches, commits, issues, PRs or file paths"
+                }
+            },
+            "group": {
+                "file": "Projects/<Name>/Tasks/Groups/<Title>.md or Tasks/Groups/<Title>.md",
+                "required": ["id", "type", "title"],
+                "fields": {
+                    "title": "name of the folder",
+                    "project": "project id the group was made for (optional). Tasks of any project can be kept in any group.",
+                    "color": {"values": TASK_COLORS, "meaning": "optional colour of the folder"},
+                    "column": {"values": TASK_STATUSES, "meaning": "board column the folder waits in while the group has no task; optional, `todo` when absent"},
+                    "open": "list of the places where the group's folder is open in the app: board columns (task statuses) and `list` for the list view. Display only: the owner's click sets it.",
+                    "created": "date",
+                    "note": "A group is a folder for tasks on the board and in the list: a task joins it with its `group` field. Deleting a group keeps its tasks and removes their `group`."
                 }
             },
             "subscription": {

@@ -49,7 +49,23 @@ pub struct Settings {
     pub tasks_view: String,
     /// Chart style of the subscription spending panel: "bars" | "line".
     pub spending_chart: String,
+    /// Closing the window keeps the program running, with an icon in the system tray. Off until
+    /// the owner switches it on: a program that stays after its window is closed must be asked for.
+    pub close_to_tray: bool,
+    /// Notices in the corner of the screen (see `notice.rs`): tasks that are due or overdue.
+    pub notify_tasks: bool,
+    /// Notices about subscription payments that are close.
+    pub notify_payments: bool,
+    /// How many days ahead a payment is announced; it is announced once more on its day.
+    pub notify_payment_days: u32,
+    /// A notice when an agent wrote a report while the window was not in front.
+    pub notify_reports: bool,
+    /// Reminders that were already shown (`reminders::Reminder::key`), so each appears once.
+    pub reminders_shown: Vec<String>,
 }
+
+/// The longest time ahead a payment can be announced.
+pub const MAX_PAYMENT_NOTICE_DAYS: u32 = 14;
 
 impl Default for Settings {
     fn default() -> Self {
@@ -67,6 +83,12 @@ impl Default for Settings {
             anonymous_shown: Default::default(),
             tasks_view: "board".into(),
             spending_chart: "bars".into(),
+            close_to_tray: false,
+            notify_tasks: true,
+            notify_payments: true,
+            notify_payment_days: 1,
+            notify_reports: true,
+            reminders_shown: Vec::new(),
         }
     }
 }
@@ -242,6 +264,14 @@ mod tests {
         assert_eq!(a.len(), 64);
         assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
         assert_ne!(a, b);
+    }
+
+    #[test]
+    fn the_program_does_not_stay_in_the_tray_unless_asked() {
+        let s: Settings = serde_json::from_str(r#"{"theme":"light"}"#).unwrap();
+        assert!(!s.close_to_tray);
+        assert!(s.notify_tasks && s.notify_payments && s.notify_reports);
+        assert_eq!(s.notify_payment_days, 1);
     }
 
     #[test]

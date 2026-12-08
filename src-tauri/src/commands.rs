@@ -6,7 +6,7 @@ use crate::{finance, fsutil, git, importer, repo, schema};
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use tauri::State;
+use tauri::{AppHandle, Emitter, State};
 
 type S<'a> = State<'a, Arc<AppState>>;
 type R<T> = Result<T, String>;
@@ -85,6 +85,12 @@ pub fn update_record(state: S, id: String, changes: Map<String, Value>, body: Op
 pub fn move_task(state: S, id: String, project: Option<String>) -> R<Record> {
     let p = project.filter(|s| !s.is_empty());
     state.ws().map_err(err)?.move_task(&id, p.as_deref()).map_err(err)
+}
+
+/// Move a group's folder to another board column, with the tasks it holds there.
+#[tauri::command]
+pub fn move_group(state: S, id: String, from: String, to: String) -> R<Vec<String>> {
+    state.ws().map_err(err)?.move_group(&id, &from, &to).map_err(err)
 }
 
 #[tauri::command]
@@ -284,6 +290,64 @@ pub fn save_preferences(state: S, theme: Option<String>, editor_command: Option<
         }
     }
     state.save_settings().map_err(err)
+}
+
+/// What the program does while its window is closed or in the background. Only the fields
+/// that are passed change.
+#[derive(Debug, Default, serde::Deserialize)]
+pub struct Background {
+    pub close_to_tray: Option<bool>,
+    pub notify_tasks: Option<bool>,
+    pub notify_payments: Option<bool>,
+    pub notify_payment_days: Option<u32>,
+    pub notify_reports: Option<bool>,
+}
+
+/// Saves the tray and notice choices and applies them at once. Returns the new settings.
+#[tauri::command]
+pub fn set_background(app: AppHandle, state: S, options: Background) -> R<crate::settings::Settings> {
+    if let Some(days) = options.notify_payment_days {
+        let max = crate::settings::MAX_PAYMENT_NOTICE_DAYS;
+        if days > max {
+            return Err(format!("A payment can be announced at most {max} days ahead."));
+        }
+    }
+    // First the tray icon: when the system has none, the setting stays off.
+    if let Some(on) = options.close_to_tray {
+        crate::tray::apply(&app, on)?;
+    }
+    {
+        let mut s = state.settings.write();
+        s.close_to_tray = options.close_to_tray.unwrap_or(s.close_to_tray);
+        s.notify_tasks = options.notify_tasks.unwrap_or(s.notify_tasks);
+        s.notify_payments = options.notify_payments.unwrap_or(s.notify_payments);
+        s.notify_payment_days = options.notify_payment_days.unwrap_or(s.notify_payment_days);
+        s.notify_reports = options.notify_reports.unwrap_or(s.notify_reports);
+    }
+    state.save_settings().map_err(err)?;
+    Ok(state.settings.read().clone())
+}
+
+/// Notices on screen now, oldest first. Read by the notice window.
+#[tauri::command]
+pub fn notices(state: S) -> Vec<crate::notice::Notice> {
+    state.notices.list()
+}
+
+/// Removes a notice: it was closed, or its time on screen ran out.
+#[tauri::command]
+pub fn notice_dismiss(app: AppHandle, state: S, id: u64) {
+    state.notices.dismiss(&app, id);
+}
+
+/// A notice was clicked: bring the main window to the front and open the section it is about.
+#[tauri::command]
+pub fn notice_open(app: AppHandle, state: S, id: u64) {
+    let Some(notice) = state.notices.dismiss(&app, id) else { return };
+    crate::tray::show_main(&app);
+    if let Some(view) = notice.view {
+        let _ = app.emit_to("main", crate::notice::EV_OPEN, view);
+    }
 }
 
 #[tauri::command]

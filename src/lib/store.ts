@@ -38,7 +38,7 @@ interface State {
   route: Route;
   toasts: Toast[];
   paletteOpen: boolean;
-  quickTask: { open: boolean; project?: string | null; status?: string };
+  quickTask: { open: boolean; project?: string | null; status?: string; group?: string };
   editing: string | null; // record id open in the side panel
   activity: Activity[];
   lastExternal: number; // timestamp of the last external change (for the status pulse)
@@ -49,7 +49,7 @@ interface State {
   go: (route: Route) => void;
   toast: (text: string, kind?: Toast["kind"]) => void;
   setPalette: (open: boolean) => void;
-  openQuickTask: (opts?: { project?: string | null; status?: string }) => void;
+  openQuickTask: (opts?: { project?: string | null; status?: string; group?: string }) => void;
   closeQuickTask: () => void;
   edit: (id: string | null) => void;
   setTheme: (t: string) => void;
@@ -105,6 +105,14 @@ export const useStore = create<State>((set, get) => ({
       });
       await listen<Activity>("mcp://activity", (ev) => {
         set((s) => ({ activity: [ev.payload, ...s.activity].slice(0, 300) }));
+      });
+      // "New task" in the tray menu.
+      await listen("tray://new-task", () => {
+        if (get().snap) get().openQuickTask();
+      });
+      // A notice was clicked: open the section it is about.
+      await listen<View>("notice://open", (ev) => {
+        if (get().snap) get().go({ view: ev.payload });
       });
     }
   },

@@ -233,7 +233,7 @@ impl Workspace {
             Some(Value::String(s)) if !s.is_empty() => s.clone(),
             Some(Value::Number(n)) => n.to_string(),
             _ => {
-                if matches!(kind.as_str(), "project" | "task" | "subscription" | "income" | "expense" | "milestone" | "report") {
+                if matches!(kind.as_str(), "project" | "task" | "group" | "subscription" | "income" | "expense" | "milestone" | "report") {
                     issues.push("missing `id` — run Repair to assign one".into());
                 }
                 format!("path:{rel}")
@@ -312,6 +312,9 @@ impl Workspace {
         };
         let project_dir = project.as_ref().map(|p| self.root.join(Path::new(&p.path).parent().unwrap_or(Path::new(""))));
         let ids: HashSet<&str> = snap.records.iter().map(|r| r.id.as_str()).collect();
+        if kind == "task" {
+            check_group(&snap, fields.get("group"))?;
+        }
 
         let (dir, stem, id) = match kind {
             "project" => {
@@ -340,6 +343,14 @@ impl Workspace {
                     .unwrap_or(0)
                     + 1;
                 (dir, fsutil::safe_file_stem(&title), unique_id(&ids, &format!("{prefix}-{n:03}")))
+            }
+            "group" => {
+                // Next to the tasks it was made for; tasks of other projects can join it as well.
+                let dir = match &project_dir {
+                    Some(d) => d.join("Tasks").join("Groups"),
+                    None => self.root.join("Tasks").join("Groups"),
+                };
+                (dir, fsutil::safe_file_stem(&title), unique_id(&ids, &format!("group-{}", fsutil::slug(&title))))
             }
             "subscription" => {
                 let dir = self.root.join("Subscriptions");
@@ -460,7 +471,11 @@ impl Workspace {
     /// `base_hash` must match the file on disk, otherwise the edit is refused as a conflict.
     pub fn update(&self, id: &str, changes: Map<String, Value>, body: Option<&str>, base_hash: Option<&str>) -> Result<Record> {
         let _g = self.write_lock.lock();
-        let rec = self.find(id)?;
+        let snap = self.scan();
+        let rec = snap.records.iter().find(|r| r.id == id).ok_or_else(|| anyhow!("no record with id `{id}`"))?.clone();
+        if rec.kind == "task" {
+            check_group(&snap, changes.get("group"))?;
+        }
         let path = self.abs(&rec.path)?;
         let current = std::fs::read(&path)?;
         let current_hash = hash_bytes(&current);
@@ -541,11 +556,59 @@ impl Workspace {
         self.read_record(&to)
     }
 
+    /// Move a group's folder from one board column to another: every task of the group that
+    /// stands in `from` gets the status `to`. A folder that was open stays open in its new column,
+    /// and a group without tasks only changes the column its empty folder waits in.
+    /// Returns the ids of the tasks that changed.
+    pub fn move_group(&self, id: &str, from: &str, to: &str) -> Result<Vec<String>> {
+        for status in [from, to] {
+            if !schema::TASK_STATUSES.contains(&status) {
+                bail!("`{status}` is not a board column; use one of: {}", schema::TASK_STATUSES.join(", "));
+            }
+        }
+        let snap = self.scan();
+        let group = snap.records.iter().find(|r| r.kind == "group" && r.id == id).ok_or_else(|| anyhow!("no task group with id `{id}`"))?;
+        if from == to {
+            return Ok(Vec::new());
+        }
+        let members: Vec<&Record> = snap.records.iter().filter(|r| r.kind == "task" && r.str("group") == Some(id)).collect();
+        let moving: Vec<String> = members.iter().filter(|t| t.str("status").unwrap_or("todo") == from).map(|t| t.id.clone()).collect();
+        for task in &moving {
+            let mut ch = Map::new();
+            ch.insert("status".into(), json!(to));
+            self.update(task, ch, None, None)?;
+        }
+        let mut ch = Map::new();
+        if members.is_empty() {
+            ch.insert("column".into(), json!(to));
+        }
+        if let Some(open) = group.fm.get("open").and_then(Value::as_array) {
+            if open.iter().any(|p| p.as_str() == Some(from)) {
+                let mut next: Vec<Value> = open.iter().filter(|p| p.as_str() != Some(from) && p.as_str() != Some(to)).cloned().collect();
+                next.push(json!(to));
+                ch.insert("open".into(), Value::Array(next));
+            }
+        }
+        if !ch.is_empty() {
+            self.update(id, ch, None, None)?;
+        }
+        Ok(moving)
+    }
+
     /// Recoverable delete: the file is moved to `Archive/Deleted/` and keeps its content.
     pub fn delete(&self, id: &str) -> Result<String> {
         let rec = self.find(id)?;
         if rec.kind == "project" {
             bail!("projects are archived, not deleted: set status to `archived`");
+        }
+        if rec.kind == "group" {
+            // The tasks stay: they only leave the folder.
+            let members: Vec<String> = self.scan().records.into_iter().filter(|r| r.kind == "task" && r.str("group") == Some(id)).map(|r| r.id).collect();
+            for task in members {
+                let mut ch = Map::new();
+                ch.insert("group".into(), Value::Null);
+                self.update(&task, ch, None, None)?;
+            }
         }
         let _g = self.write_lock.lock();
         let from = self.abs(&rec.path)?;
@@ -780,6 +843,17 @@ impl Workspace {
         };
         Ok((rec, stored))
     }
+}
+
+/// A task's `group` must name a group that exists (`null` takes the task out of its group).
+fn check_group(snap: &Snapshot, group: Option<&Value>) -> Result<()> {
+    let Some(id) = group.and_then(Value::as_str) else {
+        return Ok(());
+    };
+    if snap.records.iter().any(|r| r.kind == "group" && r.id == id) {
+        return Ok(());
+    }
+    bail!("no task group with id `{id}`. Create the group first, or pass null to keep the task outside groups.")
 }
 
 /// The same folder written in different ways (slashes, case, trailing slash) is one repository.
@@ -1107,6 +1181,84 @@ mod tests {
         assert!(w.update(&t.id, obj(json!({"color": "#ff0000"})), None, None).is_err());
         let t = w.update(&t.id, obj(json!({"color": null})), None, None).unwrap();
         assert!(t.fm.get("color").is_none());
+    }
+
+    #[test]
+    fn task_icons() {
+        let (_d, w) = ws();
+        let t = w.create("task", obj(json!({"title": "T", "icon": "bug"})), "").unwrap();
+        assert_eq!(t.str("icon"), Some("bug"));
+        assert!(w.update(&t.id, obj(json!({"icon": "unicorn"})), None, None).is_err());
+        let t = w.update(&t.id, obj(json!({"icon": null})), None, None).unwrap();
+        assert!(t.fm.get("icon").is_none());
+    }
+
+    #[test]
+    fn task_groups() {
+        let (_d, w) = ws();
+        w.create("project", obj(json!({"name": "A"})), "").unwrap();
+        let global = w.create("group", obj(json!({"title": "Release prep", "color": "green"})), "").unwrap();
+        assert_eq!((global.id.as_str(), global.path.as_str()), ("group-release-prep", "Tasks/Groups/Release prep.md"));
+        let own = w.create("group", obj(json!({"title": "Polish", "project": "a"})), "").unwrap();
+        assert_eq!(own.path, "Projects/A/Tasks/Groups/Polish.md");
+        assert_eq!(own.project.as_deref(), Some("a"));
+        // A group file lies in a Tasks folder, but it is not a task.
+        assert_eq!(w.scan().records.iter().filter(|r| r.kind == "task").count(), 0);
+
+        // A task joins a group that exists, of its own project or not.
+        let t = w.create("task", obj(json!({"title": "T", "project": "a", "group": global.id})), "").unwrap();
+        assert_eq!(t.str("group"), Some("group-release-prep"));
+        let t = w.update(&t.id, obj(json!({"group": own.id})), None, None).unwrap();
+        assert_eq!(t.str("group"), Some("group-polish"));
+        assert!(w.update(&t.id, obj(json!({"group": "group-missing"})), None, None).is_err());
+        assert!(w.create("task", obj(json!({"title": "U", "group": "group-missing"})), "").is_err());
+        assert!(w.update(&t.id, obj(json!({"group": 7})), None, None).is_err());
+
+        // Which of the group's folders are open is kept in its file: one per board column, one for the list.
+        let opened = w.update(&global.id, obj(json!({"open": ["todo", "list"]})), None, None).unwrap();
+        assert_eq!(opened.fm.get("open"), Some(&json!(["todo", "list"])));
+        assert_eq!(opened.str("color"), Some("green"));
+        let closed = w.update(&global.id, obj(json!({"open": null})), None, None).unwrap();
+        assert!(closed.fm.get("open").is_none());
+        assert!(w.update(&global.id, obj(json!({"open": true})), None, None).is_err());
+        assert!(w.update(&global.id, obj(json!({"open": ["somewhere"]})), None, None).is_err());
+        // The column an empty folder waits in.
+        let made = w.create("group", obj(json!({"title": "In review", "column": "review"})), "").unwrap();
+        assert_eq!(made.str("column"), Some("review"));
+        assert!(w.create("group", obj(json!({"title": "Nowhere", "column": "shelf"})), "").is_err());
+
+        // Moving a folder to another column moves the tasks it holds there, and nothing else.
+        let in_todo = w.create("task", obj(json!({"title": "Stays", "group": global.id})), "").unwrap();
+        let in_review = w.create("task", obj(json!({"title": "Goes", "group": global.id, "status": "review"})), "").unwrap();
+        let loose = w.create("task", obj(json!({"title": "Loose", "status": "review"})), "").unwrap();
+        w.update(&global.id, obj(json!({"open": ["review", "list"]})), None, None).unwrap();
+        assert_eq!(w.move_group(&global.id, "review", "done").unwrap(), vec![in_review.id.clone()]);
+        let snap = w.scan();
+        let rec = |id: &str| snap.records.iter().find(|r| r.id == id).unwrap().clone();
+        assert_eq!(rec(&in_review.id).str("status"), Some("done"));
+        assert!(rec(&in_review.id).fm.contains_key("completed"));
+        assert_eq!(rec(&in_todo.id).str("status"), Some("todo"));
+        assert_eq!(rec(&loose.id).str("status"), Some("review"));
+        // The folder was open in the column it left, so it is open where it went.
+        assert_eq!(rec(&global.id).fm.get("open"), Some(&json!(["list", "done"])));
+        assert!(rec(&global.id).fm.get("column").is_none());
+        // An empty folder has nothing to move but itself.
+        assert!(w.move_group(&made.id, "review", "blocked").unwrap().is_empty());
+        assert_eq!(w.scan().records.iter().find(|r| r.id == made.id).unwrap().str("column"), Some("blocked"));
+        assert!(w.move_group(&global.id, "todo", "shelf").is_err());
+        assert!(w.move_group("group-missing", "todo", "done").is_err());
+        for id in [&in_todo.id, &in_review.id, &loose.id] {
+            w.delete(id).unwrap();
+        }
+
+        // Deleting a group keeps its tasks and takes them out of it.
+        let other = w.create("task", obj(json!({"title": "Other", "group": global.id})), "").unwrap();
+        w.delete(&own.id).unwrap();
+        let snap = w.scan();
+        let task = |id: &str| snap.records.iter().find(|r| r.id == id).unwrap();
+        assert!(task(&t.id).fm.get("group").is_none());
+        assert_eq!(task(&other.id).str("group"), Some("group-release-prep"));
+        assert!(snap.records.iter().all(|r| r.id != own.id));
     }
 
     #[test]

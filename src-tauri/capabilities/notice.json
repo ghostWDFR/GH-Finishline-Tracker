@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "notice",
+  "description": "Notice window: reads the notices and reports clicks. No dialogs, no files.",
+  "windows": ["notice"],
+  "permissions": ["core:default"]
+}

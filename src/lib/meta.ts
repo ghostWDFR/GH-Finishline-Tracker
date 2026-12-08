@@ -195,6 +195,20 @@ export const taskColor: Record<string, string> = {
 };
 export const taskColorLabel: Record<string, string> = { red: "Red", orange: "Orange", yellow: "Yellow", green: "Green", blue: "Blue", violet: "Violet", gray: "Gray" };
 
+/**
+ * Preset icons of a task (`icon` in the task file): what kind of work it is. The names are fixed
+ * by the schema; the drawings are in `components/TaskIcon.tsx`.
+ */
+export const TASK_ICONS = [
+  "bug", "fix", "feature", "idea", "code", "test", "docs", "design", "art", "audio", "video", "data", "build", "release", "research",
+  "review", "security", "speed", "money", "chat", "question", "star", "flag", "web",
+] as const;
+export const taskIconLabel: Record<string, string> = {
+  bug: "Bug", fix: "Fix", feature: "Feature", idea: "Idea", code: "Code", test: "Test", docs: "Docs", design: "Design", art: "Art", audio: "Audio",
+  video: "Video", data: "Data", build: "Build", release: "Release", research: "Research", review: "Review", security: "Security", speed: "Speed",
+  money: "Money", chat: "Discussion", question: "Question", star: "Important", flag: "Milestone", web: "Web",
+};
+
 /** Background and border of a painted task card: the colour mixed into the card's own surface. */
 export function taskCardStyle(t: RecordT | undefined): { background: string; borderColor: string } | undefined {
   const c = taskColor[str(t, "color")];

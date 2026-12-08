@@ -1,6 +1,8 @@
 //! Process-wide app state shared by Tauri commands, the file watcher and the MCP server.
 
 use crate::mcp::{self, tools::norm_repo, Activity, Host};
+use crate::notice::Notices;
+use crate::reminders;
 use crate::settings::{self, Settings};
 use crate::workspace::Workspace;
 use anyhow::{anyhow, Result};
@@ -11,7 +13,7 @@ use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 pub const EV_CHANGED: &str = "workspace://changed";
 pub const EV_ACTIVITY: &str = "mcp://activity";
@@ -25,6 +27,7 @@ pub struct AppState {
     pub app: OnceLock<AppHandle>,
     pub mcp: Mutex<Option<mcp::http::ServerHandle>>,
     pub mcp_error: Mutex<Option<String>>,
+    pub notices: Notices,
     watcher: Mutex<Option<Watcher>>,
 }
 
@@ -37,6 +40,7 @@ impl AppState {
             app: OnceLock::new(),
             mcp: Mutex::new(None),
             mcp_error: Mutex::new(None),
+            notices: Notices::default(),
             watcher: Mutex::new(None),
         })
     }
@@ -110,6 +114,48 @@ impl AppState {
         }
     }
 
+    /// Shows a notice in the corner of the screen; a click on it opens `view` in the main window.
+    pub fn notify(&self, title: String, text: String, view: Option<&str>) {
+        if let Some(app) = self.app.get() {
+            self.notices.push(app, title, text, view.map(str::to_string));
+        }
+    }
+
+    /// Shows the reminders of today that were not shown yet (see `reminders.rs`).
+    pub fn check_reminders(&self) {
+        let options = {
+            let s = self.settings.read();
+            reminders::Options { tasks: s.notify_tasks, payments: s.notify_payments, payment_days: i64::from(s.notify_payment_days), private: s.anonymous_mode }
+        };
+        if !options.tasks && !options.payments {
+            return;
+        }
+        let Ok(ws) = self.ws() else { return };
+        let today = chrono::Local::now().date_naive();
+        let found = reminders::due(&ws.scan().records, today, &options);
+        let fresh: Vec<reminders::Reminder> = {
+            let mut s = self.settings.write();
+            s.reminders_shown.retain(|key| reminders::still_relevant(key, today));
+            let fresh: Vec<_> = found.into_iter().filter(|r| !s.reminders_shown.contains(&r.key)).collect();
+            s.reminders_shown.extend(fresh.iter().map(|r| r.key.clone()));
+            fresh
+        };
+        if fresh.is_empty() {
+            return;
+        }
+        if let Err(e) = self.save_settings() {
+            eprintln!("could not remember the shown reminders: {e}");
+        }
+        for r in fresh {
+            self.notify(r.title, r.text, Some(r.view));
+        }
+    }
+
+    /// Is the main window in front? What happens there needs no notice.
+    fn window_in_front(&self) -> bool {
+        self.app.get().and_then(|app| app.get_webview_window("main")).and_then(|w| w.is_focused().ok()).unwrap_or(false)
+    }
+
     pub fn mcp_info(&self) -> Value {
         let s = self.settings.read();
         let running = self.mcp.lock().as_ref().map(|h| h.port);
@@ -135,6 +181,10 @@ impl AppState {
         };
         *self.mcp_error.lock() = None;
         if !enabled {
+            return;
+        }
+        if mcp::switched_off() {
+            *self.mcp_error.lock() = Some(mcp::SWITCHED_OFF.into());
             return;
         }
         // The server never runs without a token: the first start creates one.
@@ -173,6 +223,10 @@ impl Host for StateHost {
     fn record(&self, a: Activity) {
         if let Some(st) = self.0.upgrade() {
             let payload = serde_json::to_value(&a).unwrap_or(Value::Null);
+            if a.ok && a.tool == "create_report" && st.settings.read().notify_reports && !st.window_in_front() {
+                let author = a.client.as_deref().unwrap_or("An agent");
+                st.notify("New report".into(), format!("{author} wrote a report. Open Reports to read it."), Some("reports"));
+            }
             {
                 let mut log = st.activity.lock();
                 log.push_front(a);

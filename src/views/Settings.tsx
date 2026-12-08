@@ -8,12 +8,12 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { Licenses } from "../components/Licenses";
 import { AUTHOR, AUTHOR_URL, REPO_URL } from "../lib/links";
-import { FolderOpen, GitBranch, Import, Wrench } from "lucide-react";
+import { Bell, FolderOpen, GitBranch, Import, Wrench } from "lucide-react";
 import { useEffect, useState } from "react";
-import { api, errorText, type Commit, type RepoStatus } from "../lib/api";
-import { relDay } from "../lib/meta";
+import { api, errorText, type Background, type Commit, type RepoStatus } from "../lib/api";
+import { plural, relDay } from "../lib/meta";
 import { useStore } from "../lib/store";
-import { Button, Chip, InlineInput, Label, PageHeader, Panel, Spinner } from "../components/ui";
+import { Button, Chip, InlineInput, Label, PageHeader, Panel, Select, Spinner } from "../components/ui";
 import { NAV, canHide, hiddenSections } from "../components/Shell";
 import { revealFolder } from "./Projects";
 
@@ -126,6 +126,7 @@ export function SettingsView() {
           </div>
         </Panel>
 
+        <BackgroundSettings />
         <SidebarSettings />
         <AnonymousSettings />
         <GitSync />
@@ -226,6 +227,61 @@ function SidebarSettings() {
         </ul>
         <p className="text-xs text-faint">
           {hidden.size ? `${hidden.size} hidden. Their Ctrl+number shortcuts are off; the other sections keep their numbers.` : "Every section is shown."}
+        </p>
+      </div>
+    </Panel>
+  );
+}
+
+/** Longest time ahead a payment can be announced; the core refuses more. */
+const MAX_PAYMENT_NOTICE_DAYS = 14;
+
+/** What the program does while its window is closed or behind other windows. */
+function BackgroundSettings() {
+  const info = useStore((s) => s.info);
+  const toast = useStore((s) => s.toast);
+  const settings = info?.settings;
+  if (!info || !settings) return null;
+  const save = async (options: Background) => {
+    try {
+      const next = await api.setBackground(options);
+      useStore.setState({ info: { ...info, settings: next } });
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  };
+  const tick = (label: string, hint: string, checked: boolean, onChange: (on: boolean) => void) => (
+    <label className="flex items-start gap-2.5 rounded-lg px-2 py-1.5 text-sm hover:bg-hover">
+      <input type="checkbox" className="mt-0.5 accent-[var(--accent)]" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      <span>
+        {label}
+        <span className="block text-xs text-faint">{hint}</span>
+      </span>
+    </label>
+  );
+  return (
+    <Panel title={<span className="flex items-center gap-2"><Bell size={14} className="text-muted" /> Tray and notices</span>}>
+      <div className="space-y-3 px-5 pb-5">
+        {tick("Keep running in the tray", "Closing the window hides it. The tray icon opens it again; its menu has Quit.", settings.close_to_tray, (on) => save({ close_to_tray: on }))}
+        <div>
+          <Label hint="a small window in the corner of the screen">Notices</Label>
+          {tick("Tasks due today and overdue", "Once a day, for all tasks together.", settings.notify_tasks, (on) => save({ notify_tasks: on }))}
+          {tick("Subscription payments", "Ahead of the payment, and again on its day.", settings.notify_payments, (on) => save({ notify_payments: on }))}
+          {settings.notify_payments && (
+            <div className="flex items-center gap-2 py-1.5 pl-8 text-sm text-muted">
+              Announce a payment
+              <Select
+                className="!h-8 !w-40"
+                value={String(settings.notify_payment_days)}
+                onChange={(v) => save({ notify_payment_days: Number(v) })}
+                options={Array.from({ length: MAX_PAYMENT_NOTICE_DAYS + 1 }, (_, d) => ({ value: String(d), label: d === 0 ? "on its day only" : `${plural(d, "day")} ahead` }))}
+              />
+            </div>
+          )}
+          {tick("Reports from agents", "When an agent writes a report while this window is not in front.", settings.notify_reports, (on) => save({ notify_reports: on }))}
+        </div>
+        <p className="text-xs text-faint">
+          Notices appear only while the program runs, so they work best together with the tray. In anonymous mode they say how many, never what.
         </p>
       </div>
     </Panel>

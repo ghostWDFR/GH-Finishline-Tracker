@@ -302,7 +302,7 @@ export function Agents() {
 const TOOL_GROUPS: { name: string; tools: [string, boolean][] }[] = [
   { name: "Workspace", tools: [["get_workspace_info", false], ["get_schema", false], ["search_workspace", false], ["get_record", false]] },
   { name: "Projects", tools: [["list_projects", false], ["get_project", false], ["get_project_summary", false], ["create_project", true], ["update_project", true]] },
-  { name: "Tasks", tools: [["list_tasks", false], ["get_task", false], ["create_task", true], ["update_task", true], ["move_task", true], ["archive_task", true]] },
+  { name: "Tasks", tools: [["list_tasks", false], ["get_task", false], ["create_task", true], ["update_task", true], ["move_task", true], ["archive_task", true], ["list_task_groups", false], ["get_task_group", false], ["create_task_group", true], ["update_task_group", true], ["move_task_group", true], ["delete_task_group", true]] },
   { name: "Subscriptions", tools: [["list_subscriptions", false], ["get_subscription_summary", false], ["get_subscription_spending", false], ["create_subscription", true], ["update_subscription", true]] },
   { name: "Income", tools: [["list_income", false], ["get_income_summary", false], ["create_income", true], ["update_income", true]] },
   { name: "Expenses", tools: [["list_expenses", false], ["get_expense_summary", false], ["create_expense", true], ["update_expense", true]] },

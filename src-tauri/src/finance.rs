@@ -453,7 +453,7 @@ fn entries_between(records: &[Record], config: &Map<String, Value>, kind: &str, 
 
 /// Is the subscription being paid for today? Status must be active and today must lie between
 /// the start and the cancellation date. Records without dates behave exactly as before.
-fn is_current(r: &Record, today: NaiveDate) -> bool {
+pub fn is_current(r: &Record, today: NaiveDate) -> bool {
     r.str("status").unwrap_or("active") == "active"
         && field_date(r, "started").map(|s| s <= today).unwrap_or(true)
         && field_date(r, "cancelled_on").map(|c| c > today).unwrap_or(true)

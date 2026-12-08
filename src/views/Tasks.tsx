@@ -23,9 +23,9 @@ import { animate, AnimatePresence, motion, useMotionValue, useReducedMotion, use
 import clsx from "clsx";
 import { createPortal } from "react-dom";
 import { SIDEBAR_DROP_ID } from "../components/Shell";
-import { Archive, CalendarDays, ChevronLeft, ChevronRight, Columns3, List, Plus, Search, Trash2, X } from "lucide-react";
+import { Archive, Ban, CalendarDays, ChevronLeft, ChevronRight, Columns3, List, Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, errorText, type RecordT } from "../lib/api";
+import { api, errorText, type Fields, type RecordT } from "../lib/api";
 import {
   BOARD_STATUSES,
   isOverdue,
@@ -41,19 +41,42 @@ import {
   taskRank,
   title,
   today,
-  LOCALE, plural, taskCardStyle, taskColor } from "../lib/meta";
-import { useRecords, useStore } from "../lib/store";
+  LOCALE, plural, taskCardStyle, taskColor, TASK_COLORS, taskColorLabel } from "../lib/meta";
+import { useRecord, useRecords, useStore } from "../lib/store";
 import { pauseAgentMotion } from "../lib/agentMotion";
 import { anonCls, useAnon } from "../lib/anon";
-import { Button, Chip, Empty, IconButton, Modal, PageHeader, Segmented, Select, SpaceHint, spring, useSpaceToConfirm } from "../components/ui";
+import { Button, Chip, Empty, IconButton, Label, Modal, PageHeader, Segmented, Select, softSpring, SpaceHint, spring, useSpaceToConfirm } from "../components/ui";
+import { FolderIcon, TaskIcon } from "../components/TaskIcon";
 import { bump, Heatmap, type DayCounts } from "../components/Heatmap";
 
 type Mode = "board" | "list" | "calendar";
 
+/** The id of the group a task is kept in, or "" for a task outside groups. */
+type GroupOf = (t: RecordT | undefined) => string;
+/** What the views need to draw task folders. */
+/** What the group editor was opened for. */
+interface GroupForm {
+  id?: string;
+  column?: string;
+}
+
+interface FolderProps {
+  /** Groups to draw, in the order of their names. */
+  folders: RecordT[];
+  groupOf: GroupOf;
+  onEditGroup: (id: string) => void;
+  /** Make a new group whose empty folder waits in this column. */
+  onNewGroup: (column: string) => void;
+}
+
 export function Tasks({ projectId, embedded }: { projectId?: string; embedded?: boolean }) {
   const all = useRecords("task");
   const projects = useRecords("project");
+  const groups = useRecords("group");
   const anon = useAnon();
+  // The group editor: `{ id }` changes a group; without an id it makes a new one, whose empty
+  // folder waits in `column` (the column whose plus was pressed).
+  const [groupForm, setGroupForm] = useState<GroupForm | null>(null);
   const [mode, setMode] = useState<Mode>(() => useStore.getState().info?.settings.tasks_view || "board");
   const [project, setProject] = useState<string>(projectId ?? "all");
   const [prio, setPrio] = useState("all");
@@ -81,6 +104,23 @@ export function Tasks({ projectId, embedded }: { projectId?: string; embedded?: 
       return true;
     });
   }, [all, project, prio, q, showArchived]);
+
+  // A task that names a group that no longer exists is a task outside groups.
+  const groupOf = useMemo<GroupOf>(() => {
+    const ids = new Set(groups.map((g) => g.id));
+    return (t) => (ids.has(str(t, "group")) ? str(t, "group") : "");
+  }, [groups]);
+  // Folders on screen: every group with a task in the current filter, and groups that have no
+  // task yet, so that something can be put into them. An empty folder is not shown while a
+  // search or a priority filter is on: there it would only be noise.
+  const folders = useMemo(() => {
+    const shown = new Set(tasks.map(groupOf));
+    const filled = new Set(all.filter((t) => str(t, "status") !== "archived").map(groupOf));
+    const narrowed = prio !== "all" || q.trim() !== "";
+    const inScope = (g: RecordT) => project === "all" || (project === "global" ? !g.project : g.project === project);
+    return groups.filter((g) => shown.has(g.id) || (!filled.has(g.id) && !narrowed && inScope(g))).sort((a, b) => title(a).localeCompare(title(b)));
+  }, [groups, tasks, all, groupOf, prio, q, project]);
+  const folderProps: FolderProps = { folders, groupOf, onEditGroup: (id) => setGroupForm({ id }), onNewGroup: (column) => setGroupForm({ column }) };
 
   // With "Archived" ticked the board gets an extra Archived column; otherwise those cards are hidden.
   const boardTasks = useMemo(() => (showArchived ? tasks : tasks.filter((t) => str(t, "status") !== "archived")), [tasks, showArchived]);
@@ -140,6 +180,9 @@ export function Tasks({ projectId, embedded }: { projectId?: string; embedded?: 
         <input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} className="accent-[var(--accent)]" />
         Archived
       </label>
+      <Button size="sm" variant="ghost" icon={<FolderIcon state="add" size={15} />} onClick={() => setGroupForm({})}>
+        New group
+      </Button>
       <span className="ml-auto text-xs tabular text-faint">{plural(tasks.length, "task")}</span>
     </div>
   );
@@ -178,14 +221,185 @@ export function Tasks({ projectId, embedded }: { projectId?: string; embedded?: 
               Tasks are Markdown files in each project's Tasks folder, or in Tasks/Global.
             </Empty>
           ) : mode === "board" ? (
-            <Board tasks={boardTasks} projectName={projectName} showProject={!projectId} showArchived={showArchived} />
+            <Board tasks={boardTasks} {...folderProps} projectName={projectName} showProject={!projectId} showArchived={showArchived} />
           ) : mode === "list" ? (
-            <ListView tasks={tasks} projectName={projectName} showProject={!projectId} />
+            <ListView tasks={tasks} {...folderProps} projectName={projectName} showProject={!projectId} />
           ) : (
             <CalendarView tasks={tasks} />
           )}
         </motion.div>
       </AnimatePresence>
+      <GroupEditor form={groupForm} onClose={() => setGroupForm(null)} project={project === "all" || project === "global" ? null : project} />
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ groups
+
+/** Creates a task group, or renames, recolours and deletes an existing one. */
+function GroupEditor({ form, onClose, project }: { form: GroupForm | null; onClose: () => void; project: string | null }) {
+  const patch = useStore((s) => s.patch);
+  const createRecord = useStore((s) => s.createRecord);
+  const reload = useStore((s) => s.reload);
+  const toast = useStore((s) => s.toast);
+  // Kept while the window closes, so its texts do not change on the way out.
+  const [id, setId] = useState<string | undefined>();
+  const group = useRecord(id);
+  const [name, setName] = useState("");
+  const [color, setColor] = useState("");
+  useEffect(() => {
+    if (!form) return;
+    const rec = useStore.getState().snap?.records.find((r) => r.id === form.id);
+    setId(rec?.id);
+    setName(rec ? title(rec) : "");
+    setColor(rec && taskColor[str(rec, "color")] ? str(rec, "color") : "");
+  }, [form]);
+
+  const save = async () => {
+    const text = name.trim();
+    if (!text) return;
+    if (id) await patch(id, { title: text, color: color || null });
+    else if (await createRecord("group", { title: text, project, color: color || null, column: form?.column ?? null })) toast(`Group created: ${text}`, "ok");
+    onClose();
+  };
+  const remove = async () => {
+    if (!id) return;
+    onClose();
+    try {
+      await api.remove(id);
+      toast("Group deleted. Its tasks are still on the board.", "ok");
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+    await reload();
+  };
+
+  return (
+    <Modal open={!!form} onClose={onClose} title={id ? "Edit group" : "New group"} width={440}>
+      <form
+        className="space-y-4 p-5"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save();
+        }}
+      >
+        <div>
+          <Label>Name</Label>
+          <input autoFocus className="field" value={name} onChange={(e) => setName(e.target.value)} placeholder="Release checklist" />
+        </div>
+        <div>
+          <Label>Folder color</Label>
+          <div className="flex items-center gap-1.5" role="radiogroup" aria-label="Folder color">
+            <button
+              type="button"
+              role="radio"
+              aria-checked={!color}
+              data-tip="Default folder"
+              aria-label="Default folder"
+              onClick={() => setColor("")}
+              className={clsx("grid size-6 place-items-center rounded-full border text-faint transition-colors hover:text-text", !color ? "border-text text-text" : "border-line")}
+            >
+              <Ban size={13} />
+            </button>
+            {TASK_COLORS.map((c) => (
+              <button
+                key={c}
+                type="button"
+                role="radio"
+                aria-checked={color === c}
+                data-tip={taskColorLabel[c]}
+                aria-label={taskColorLabel[c]}
+                onClick={() => setColor(c)}
+                className={clsx("size-6 rounded-full border-2 transition-transform hover:scale-110", color === c ? "border-text" : "border-transparent")}
+                style={{ background: taskColor[c] }}
+              />
+            ))}
+          </div>
+        </div>
+        {group && <p className="text-xs text-faint">Deleting a group keeps its tasks: they only leave the folder.</p>}
+        <div className="flex items-center gap-2">
+          {group && (
+            <Button type="button" variant="danger" onClick={remove}>
+              Delete group
+            </Button>
+          )}
+          <div className="ml-auto flex gap-2">
+            <Button type="button" variant="ghost" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" disabled={!name.trim()}>
+              {id ? "Save group" : "Create group"}
+            </Button>
+          </div>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+/** The place of a group's folder in the list view; on the board the place is the column. */
+const LIST_PLACE = "list";
+
+/**
+ * Where the folders of a group are open: each column of the board and the list have a folder
+ * of their own, and each is opened by itself. The answer is in the group's file (`open`), so a
+ * folder stays as it was left: after a restart, and on another computer the workspace is synced to.
+ */
+const openPlaces = (group: RecordT) => list(group, "open");
+const isOpen = (group: RecordT, place: string) => openPlaces(group).includes(place);
+
+/** Opens a closed folder and closes an open one. A group with no open folder has no `open` field. */
+function useToggleFolder() {
+  const patch = useStore((s) => s.patch);
+  return (group: RecordT, place: string) => {
+    const rest = openPlaces(group).filter((p) => p !== place);
+    const next = isOpen(group, place) ? rest : [...rest, place];
+    void patch(group.id, { open: next.length ? next : null });
+  };
+}
+
+/** The row of a folder: click it to open or close the folder. Used by the board and the list. */
+function FolderHead({ group, count, open, target, onToggle, onAdd, onEdit }: { group: RecordT; count: number; open: boolean; target?: boolean; onToggle: () => void; onAdd?: () => void; onEdit: () => void }) {
+  const hide = useAnon().hidden(group.project);
+  const color = taskColor[str(group, "color")] ?? "var(--muted)";
+  const action = (run: () => void) => (e: React.MouseEvent) => {
+    e.stopPropagation();
+    run();
+  };
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      aria-expanded={open}
+      data-rec={group.id}
+      onClick={onToggle}
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
+        e.preventDefault();
+        onToggle();
+      }}
+      className={clsx(
+        "group/folder relative flex h-9 items-center gap-2 rounded-xl border px-2.5 text-sm outline-none transition-[border-color,background] duration-150 focus-visible:border-accent",
+        target ? "border-accent bg-[color-mix(in_oklab,var(--accent)_12%,var(--raised))]" : "border-line bg-raised hover:border-faint",
+      )}
+    >
+      {/* The folder opens for a card that is held over it, and for the click that opens it. */}
+      <motion.span className="shrink-0" style={{ color }} animate={{ scale: target ? 1.2 : 1 }} transition={spring}>
+        <FolderIcon state={open || target ? "open" : "closed"} />
+      </motion.span>
+      <span className={clsx("min-w-0 flex-1 truncate font-medium", anonCls(hide))}>{title(group)}</span>
+      <span className="shrink-0 text-xs tabular text-faint">{count}</span>
+      {/* The actions lie over the end of the row, so the name keeps its full width in a narrow column. */}
+      <span className="absolute inset-y-0 right-1 hidden items-center rounded-r-xl bg-raised pl-1 group-hover/folder:flex group-focus-within/folder:flex">
+        {onAdd && (
+          <IconButton label="Add a task to this group" className="size-6" onClick={action(onAdd)}>
+            <Plus size={13} />
+          </IconButton>
+        )}
+        <IconButton label="Edit group" className="size-6" onClick={action(onEdit)}>
+          <Pencil size={12} />
+        </IconButton>
+      </span>
     </div>
   );
 }
@@ -294,8 +508,25 @@ function DropZone({ id, icon, label, hint, color }: { id: string; icon: ReactNod
  */
 const HOP_MS = 140;
 
+/**
+ * A folder without a single task waits in the column it was made in (`column` of the group).
+ * A group made elsewhere (in the list, by an agent) names none, and waits in this one.
+ */
+const EMPTY_FOLDER_COLUMN = "todo";
+
+/** A folder is a drop target of its own, one for every column it is shown in. */
+const FOLDER_PREFIX = "folder:";
+const folderId = (status: string, group: string) => `${FOLDER_PREFIX}${status}:${group}`;
+function folderOf(id: unknown): { status: string; group: string } | null {
+  const text = String(id);
+  if (!text.startsWith(FOLDER_PREFIX)) return null;
+  const rest = text.slice(FOLDER_PREFIX.length);
+  const cut = rest.indexOf(":");
+  return { status: rest.slice(0, cut), group: rest.slice(cut + 1) };
+}
+
 type Cols = Record<string, string[]>;
-const colOf = (c: Cols, id: string) => (id in c ? id : Object.keys(c).find((k) => c[k].includes(id)));
+const colOf = (c: Cols, id: string) => (id in c ? id : folderOf(id)?.status ?? Object.keys(c).find((k) => c[k].includes(id)));
 
 /** The board with card `id` moved to the column of `overId` (at that card's place, or at the end). */
 function hop(c: Cols, id: string, overId: string): Cols {
@@ -307,30 +538,60 @@ function hop(c: Cols, id: string, overId: string): Cols {
   return { ...c, [from]: c[from].filter((x) => x !== id), [to]: dst };
 }
 
-function Board({ tasks, projectName, showProject, showArchived }: { tasks: RecordT[]; projectName: Map<string, string>; showProject: boolean; showArchived: boolean }) {
+function Board({ tasks, folders, groupOf, onEditGroup, onNewGroup, projectName, showProject, showArchived }: { tasks: RecordT[]; projectName: Map<string, string>; showProject: boolean; showArchived: boolean } & FolderProps) {
   const columns = useMemo(() => (showArchived ? COLUMN_IDS : [...BOARD_STATUSES]), [showArchived]);
   const reload = useStore((s) => s.reload);
   const toast = useStore((s) => s.toast);
   const openQuickTask = useStore((s) => s.openQuickTask);
+  const toggleFolder = useToggleFolder();
   const byId = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks]);
-  const base = useMemo(() => {
-    const cols: Record<string, string[]> = {};
-    for (const s of columns) cols[s] = sortColumn(tasks.filter((t) => (str(t, "status") || "todo") === s)).map((t) => t.id);
-    return cols;
-  }, [tasks, columns]);
+  const groupOfId = (id: string) => groupOf(byId.get(id));
+  // Per column: its folders, the number of its tasks, and the cards that can be seen and sorted.
+  // The cards of a closed folder are not among them. Cards of open folders come first, folder by
+  // folder, then the cards outside folders: the same order as on screen.
+  const layout = useMemo(() => {
+    const cards: Cols = {};
+    const shown: Record<string, { group: RecordT; count: number }[]> = {};
+    const counts: Record<string, number> = {};
+    const filled = new Set(tasks.map(groupOf));
+    const home = (g: RecordT) => (columns.includes(str(g, "column")) ? str(g, "column") : EMPTY_FOLDER_COLUMN);
+    for (const s of columns) {
+      const inCol = sortColumn(tasks.filter((t) => (str(t, "status") || "todo") === s));
+      counts[s] = inCol.length;
+      shown[s] = folders
+        .map((group) => ({ group, count: inCol.filter((t) => groupOf(t) === group.id).length }))
+        .filter((f) => f.count > 0 || (s === home(f.group) && !filled.has(f.group.id)));
+      const open = shown[s].filter((f) => isOpen(f.group, s));
+      cards[s] = [...open.flatMap((f) => inCol.filter((t) => groupOf(t) === f.group.id)), ...inCol.filter((t) => !groupOf(t))].map((t) => t.id);
+    }
+    return { cards, shown, counts };
+  }, [tasks, columns, folders, groupOf]);
+  const base = layout.cards;
   const [cols, setCols] = useState(base);
   const [activeId, setActiveId] = useState<string | null>(null);
   // Column under the pointer (whether over a card or over empty space) — highlighted as a whole.
   const [overCol, setOverCol] = useState<string | null>(null);
-  // A card dropped on a sidebar area leaves the board: it must not fly back to its column first.
+  // Folder under the held card: it opens to take the card.
+  const [overFolder, setOverFolder] = useState<string | null>(null);
+  // Where a card carried into another column was put there: a group id, or "" outside folders.
+  // `null` while the card is still in its own column and drawn in its own place.
+  const [hopGroup, setHopGroup] = useState<string | null>(null);
+  // The group the held card gets when it is dropped now ("" = none): the group of the card or
+  // folder it was last over.
+  const dropGroup = useRef("");
+  // The folder that is held: a folder is dragged to another column with the cards it has there.
+  const [heldFolder, setHeldFolder] = useState<{ status: string; group: string } | null>(null);
+  // A card dropped on a sidebar area, or a folder dropped on another column, leaves its place:
+  // it must not fly back there first.
   const [flyHome, setFlyHome] = useState(true);
   // Before paint, so a change made by an agent is measured and animated in one frame (agentMotion).
   useLayoutEffect(() => setCols(base), [base]);
   // While a card is held, changes from outside are drawn without motion: the board is already moving.
+  const dragging = !!activeId || !!heldFolder;
   useEffect(() => {
-    pauseAgentMotion(!!activeId);
+    pauseAgentMotion(dragging);
     return () => pauseAgentMotion(false);
-  }, [activeId]);
+  }, [dragging]);
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
@@ -372,6 +633,68 @@ function Board({ tasks, projectName, showProject, showArchived }: { tasks: Recor
   };
   useSpaceToConfirm(!!deleting, confirmDelete);
 
+  /**
+   * Apply file changes to the in-memory snapshot at once (so every card stays exactly where it
+   * was dropped), then write the files.
+   */
+  const write = async (writes: Map<string, Fields>, moved: RecordT, to: string) => {
+    useStore.setState((st) =>
+      st.snap
+        ? { snap: { ...st.snap, records: st.snap.records.map((r) => (writes.has(r.id) ? { ...r, fm: { ...r.fm, ...writes.get(r.id) } } : r)) } }
+        : {},
+    );
+    try {
+      await Promise.all([...writes].map(([x, changes]) => api.update(x, changes)));
+      if (to === "done" && str(moved, "status") !== "done") toast(`Done: ${title(moved)}`, "ok");
+    } catch (err) {
+      toast(errorText(err), "error");
+    }
+    await reload();
+  };
+
+  /** A card dropped on a folder joins its group, takes the folder's column and goes to the end. */
+  const intoFolder = async (task: RecordT, folder: { status: string; group: string }) => {
+    const changes: Fields = {};
+    if (groupOf(task) !== folder.group) changes.group = folder.group;
+    if ((str(task, "status") || "todo") !== folder.status) changes.status = folder.status;
+    if (!Object.keys(changes).length) return;
+    const orders = tasks
+      .filter((t) => t.id !== task.id && (str(t, "status") || "todo") === folder.status && groupOf(t) === folder.group)
+      .map(orderOf)
+      .filter((o) => o != null);
+    // Among cards that were never sorted by hand, this one is sorted like them: by priority.
+    changes.order = orders.length ? Math.max(...orders) + 10 : null;
+    await write(new Map([[task.id, changes]]), task, folder.status);
+  };
+
+  /** A folder dropped on another column: its cards of the old column take the new column's status. */
+  const moveFolder = async (folder: { status: string; group: string }, to: string) => {
+    const moved = tasks.filter((t) => groupOf(t) === folder.group && (str(t, "status") || "todo") === folder.status);
+    // Drawn at once; the core then writes the same change to the files (`Workspace::move_group`).
+    useStore.setState((st) =>
+      st.snap
+        ? {
+            snap: {
+              ...st.snap,
+              records: st.snap.records.map((r) => {
+                if (moved.some((t) => t.id === r.id)) return { ...r, fm: { ...r.fm, status: to } };
+                if (r.id !== folder.group) return r;
+                const open = openPlaces(r);
+                return { ...r, fm: { ...r.fm, ...(moved.length ? {} : { column: to }), ...(open.includes(folder.status) ? { open: [...open.filter((p) => p !== folder.status && p !== to), to] } : {}) } };
+              }),
+            },
+          }
+        : {},
+    );
+    try {
+      await api.moveGroup(folder.group, folder.status, to);
+      if (moved.length) toast(`Moved to ${statusLabel[to]}: ${plural(moved.length, "task")}`, "ok");
+    } catch (err) {
+      toast(errorText(err), "error");
+    }
+    await reload();
+  };
+
   // Drag offset drives the card's tilt; `lift` is how far the card is off the board (0 flat, 1 held).
   // See TiltCard.
   const dragX = useMotionValue(0);
@@ -379,44 +702,90 @@ function Board({ tasks, projectName, showProject, showArchived }: { tasks: Recor
   const lift = useMotionValue(0);
   /** Lay the held card flat again, finishing before it reaches its slot. */
   const settle = () => animate(lift, 0, { duration: SETTLE_MS / 1000, ease: DROP_CURVE });
+  /** The card is no longer held: forget everything that belonged to the drag. */
+  const release = () => {
+    settle();
+    window.clearTimeout(hopTimer.current);
+    setActiveId(null);
+    setHeldFolder(null);
+    setOverCol(null);
+    setOverFolder(null);
+    setHopGroup(null);
+  };
   const onStart = (e: DragStartEvent) => {
+    const id = String(e.active.id);
     lastOver = null;
+    setFlyHome(true);
+    const folder = folderOf(id);
+    if (folder) {
+      setHeldFolder(folder);
+      setOverCol(folder.status);
+      return;
+    }
+    dropGroup.current = groupOfId(id);
     dragX.jump(0);
     dragY.jump(0);
     lift.jump(0);
     animate(lift, 1, spring);
-    setFlyHome(true);
-    setActiveId(String(e.active.id));
-    setOverCol(findCol(String(e.active.id)) ?? null);
+    setActiveId(id);
+    setOverCol(findCol(id) ?? null);
   };
   const onOver = (e: DragOverEvent) => {
     const { active, over } = e;
-    setOverCol(over ? findCol(String(over.id)) ?? null : null);
+    const overId = over ? String(over.id) : null;
+    // A held folder only shows which column it is over: nothing makes room for it.
+    if (folderOf(active.id)) return setOverCol(overId && !isZone(overId) ? findCol(overId) ?? null : null);
+    const folder = overId ? folderOf(overId) : null;
+    setOverCol(overId ? findCol(overId) ?? null : null);
+    setOverFolder(folder ? overId : null);
     window.clearTimeout(hopTimer.current);
-    if (!over) return;
+    if (!overId || isZone(overId)) return;
     const id = String(active.id);
-    const overId = String(over.id);
+    // A folder takes the card as it is: the board does not make room for it.
+    if (folder) {
+      dropGroup.current = folder.group;
+      return;
+    }
+    // Over a card: its group. Over the free space of a column: no group. Over its own slot: no news.
+    if (overId !== id) dropGroup.current = overId in cols ? "" : groupOfId(overId);
     const to = findCol(overId);
     if (!to || findCol(id) === to) return;
+    const group = dropGroup.current;
     // The column makes room only when the card stays over it (see HOP_MS).
-    hopTimer.current = window.setTimeout(() => setCols((c) => hop(c, id, overId)), HOP_MS);
+    hopTimer.current = window.setTimeout(() => {
+      setCols((c) => hop(c, id, overId));
+      setHopGroup(group);
+    }, HOP_MS);
   };
   const onEnd = async (e: DragEndEvent) => {
-    settle();
-    window.clearTimeout(hopTimer.current);
-    setActiveId(null);
-    setOverCol(null);
+    release();
     const { active, over } = e;
+    const held = folderOf(active.id);
+    if (held) {
+      // Whatever the folder was dropped on, a card, another folder or free space, names a column.
+      const to = over && !isZone(over.id) ? findCol(String(over.id)) : undefined;
+      if (!to || to === held.status) return;
+      setFlyHome(false);
+      await moveFolder(held, to);
+      return;
+    }
     if (!over) return setCols(base);
     const id = String(active.id);
+    const task = byId.get(id);
     if (isZone(over.id)) {
-      const dropped = byId.get(id);
       setFlyHome(false);
       setCols(base);
-      if (!dropped) return;
+      if (!task) return;
       // Deleting asks first; the card waits in its column until the answer.
-      if (over.id === ZONE_DELETE) setDeleting({ id, title: title(dropped) });
-      else await leaveBoard(id, title(dropped), false);
+      if (over.id === ZONE_DELETE) setDeleting({ id, title: title(task) });
+      else await leaveBoard(id, title(task), false);
+      return;
+    }
+    if (!task) return setCols(base);
+    const folder = folderOf(over.id);
+    if (folder) {
+      setCols(base);
+      await intoFolder(task, folder);
       return;
     }
     // A card dropped before its wait over a new column ended goes to that column all the same.
@@ -429,57 +798,78 @@ function Board({ tasks, projectName, showProject, showArchived }: { tasks: Recor
     // After a move to another column the card already stands at the place it was dropped on.
     if (placed === cols && overIdx >= 0 && overIdx !== curIdx) ids = arrayMove(ids, curIdx, overIdx);
     if (placed !== cols || ids !== placed[col]) setCols({ ...placed, [col]: ids });
-    const task = byId.get(id);
-    if (!task) return;
+    const group = dropGroup.current;
+    const groupChanged = group !== groupOf(task);
     const statusChanged = (str(task, "status") || "todo") !== col;
-    const positionChanged = JSON.stringify(ids) !== JSON.stringify(base[col]);
-    if (!statusChanged && !positionChanged) return;
-    // Work out every file change first, apply it to the in-memory snapshot at once (so the card
-    // stays exactly where it was dropped), then write the files.
-    const writes = new Map<string, Record<string, unknown>>();
-    const needsRenumber = ids.some((x) => orderOf(byId.get(x)!) == null);
+    // The card is ordered among the cards it now stands with: its folder, or the cards outside folders.
+    const peers = ids.filter((x) => x === id || groupOfId(x) === group);
+    const before = (base[col] ?? []).filter((x) => groupOfId(x) === group);
+    if (!statusChanged && !groupChanged && JSON.stringify(peers) === JSON.stringify(before)) return;
+    // Work out every file change first.
+    const writes = new Map<string, Fields>();
+    const moved: Fields = { ...(statusChanged ? { status: col } : {}), ...(groupChanged ? { group: group || null } : {}) };
+    const needsRenumber = peers.some((x) => orderOf(byId.get(x)!) == null);
     if (needsRenumber) {
-      ids.forEach((x, i) => {
-        const changes: Record<string, unknown> = { order: (i + 1) * 10 };
-        if (x === id && statusChanged) changes.status = col;
-        if (orderOf(byId.get(x)!) !== (i + 1) * 10 || changes.status) writes.set(x, changes);
+      peers.forEach((x, i) => {
+        const changes: Fields = x === id ? { ...moved, order: (i + 1) * 10 } : { order: (i + 1) * 10 };
+        if (orderOf(byId.get(x)!) !== (i + 1) * 10 || Object.keys(changes).length > 1) writes.set(x, changes);
       });
     } else {
-      const i = ids.indexOf(id);
-      const prev = i > 0 ? orderOf(byId.get(ids[i - 1])!)! : undefined;
-      const next = i < ids.length - 1 ? orderOf(byId.get(ids[i + 1])!)! : undefined;
+      const i = peers.indexOf(id);
+      const prev = i > 0 ? orderOf(byId.get(peers[i - 1])!)! : undefined;
+      const next = i < peers.length - 1 ? orderOf(byId.get(peers[i + 1])!)! : undefined;
       const order = prev != null && next != null ? (prev + next) / 2 : prev != null ? prev + 10 : next != null ? next - 10 : 10;
-      writes.set(id, statusChanged ? { status: col, order } : { order });
+      writes.set(id, { ...moved, order });
     }
-    useStore.setState((st) =>
-      st.snap
-        ? { snap: { ...st.snap, records: st.snap.records.map((r) => (writes.has(r.id) ? { ...r, fm: { ...r.fm, ...writes.get(r.id) } } : r)) } }
-        : {},
-    );
-    try {
-      await Promise.all([...writes].map(([x, changes]) => api.update(x, changes)));
-      if (statusChanged && col === "done") toast(`Done: ${title(task)}`, "ok");
-    } catch (err) {
-      toast(errorText(err), "error");
-    }
-    await reload();
+    await write(writes, task, col);
   };
 
   const active = activeId ? byId.get(activeId) : undefined;
+  const byGroup = new Map(folders.map((g) => [g.id, g]));
+  const heldCount = heldFolder ? (layout.shown[heldFolder.status] ?? []).find((f) => f.group.id === heldFolder.group)?.count ?? 0 : 0;
 
   return (
-    <DndContext sensors={sensors} collisionDetection={boardCollision} onDragStart={onStart} onDragMove={(e: DragMoveEvent) => (dragX.set(e.delta.x), dragY.set(e.delta.y))} onDragOver={onOver} onDragEnd={onEnd} onDragCancel={() => (settle(), window.clearTimeout(hopTimer.current), setActiveId(null), setOverCol(null), setCols(base))}>
+    <DndContext sensors={sensors} collisionDetection={boardCollision} onDragStart={onStart} onDragMove={(e: DragMoveEvent) => (dragX.set(e.delta.x), dragY.set(e.delta.y))} onDragOver={onOver} onDragEnd={onEnd} onDragCancel={() => (release(), setCols(base))}>
       <div className="flex h-full min-h-[420px] gap-2.5 overflow-x-auto pb-2">
-        {columns.map((s) => (
-          <Column key={s} status={s} highlight={!!activeId && overCol === s} count={cols[s]?.length ?? 0} onAdd={() => openQuickTask({ status: s })}>
-            <SortableContext items={cols[s] ?? []} strategy={verticalListSortingStrategy}>
-              {(cols[s] ?? []).map((id) => {
-                const t = byId.get(id);
-                return t ? <SortableCard key={id} t={t} project={showProject && t.project ? projectName.get(t.project) : undefined} /> : null;
-              })}
-            </SortableContext>
-          </Column>
-        ))}
+        {columns.map((s) => {
+          const ids = cols[s] ?? [];
+          const shown = layout.shown[s] ?? [];
+          const open = new Set(shown.filter((f) => isOpen(f.group, s)).map((f) => f.group.id));
+          // The held card is drawn where it was put when it came into this column (hopGroup);
+          // every other card, and the held one in its own column, in its own group.
+          const place = (id: string) => {
+            const group = id === activeId && hopGroup !== null ? hopGroup : groupOfId(id);
+            return open.has(group) ? group : "";
+          };
+          const inFolder = (group: string) => ids.filter((id) => place(id) === group);
+          const loose = ids.filter((id) => !place(id));
+          const card = (id: string, folder: boolean) => {
+            const t = byId.get(id);
+            return t ? <SortableCard key={id} t={t} inFolder={folder} project={showProject && t.project ? projectName.get(t.project) : undefined} /> : null;
+          };
+          return (
+            <Column key={s} status={s} highlight={dragging && overCol === s} count={layout.counts[s] ?? 0} onAddTask={() => openQuickTask({ status: s })} onAddGroup={() => onNewGroup(s)}>
+              <SortableContext items={[...shown.flatMap((f) => inFolder(f.group.id)), ...loose]} strategy={verticalListSortingStrategy}>
+                {shown.map((f) => (
+                  <BoardFolder
+                    key={f.group.id}
+                    status={s}
+                    group={f.group}
+                    count={f.count}
+                    open={open.has(f.group.id)}
+                    target={overFolder === folderId(s, f.group.id)}
+                    onToggle={() => toggleFolder(f.group, s)}
+                    onAdd={() => openQuickTask({ status: s, group: f.group.id, project: f.group.project })}
+                    onEdit={() => onEditGroup(f.group.id)}
+                  >
+                    {inFolder(f.group.id).map((id) => card(id, true))}
+                  </BoardFolder>
+                ))}
+                {loose.map((id) => card(id, false))}
+              </SortableContext>
+            </Column>
+          );
+        })}
       </div>
       <AnimatePresence>{activeId && <SidebarDropZones />}</AnimatePresence>
       <Modal open={!!deleting} onClose={() => setDeleting(null)} title="Delete this task?" width={440}>
@@ -497,8 +887,12 @@ function Board({ tasks, projectName, showProject, showArchived }: { tasks: Recor
         </div>
       </Modal>
       <DragOverlay dropAnimation={flyHome ? dropIntoPlace : null}>
-        {active ? (
-          <TiltCard x={dragX} y={dragY} lift={lift}>
+        {heldFolder && byGroup.has(heldFolder.group) ? (
+          <div className="shadow-[var(--shadow-pop)]">
+            <FolderHead group={byGroup.get(heldFolder.group)!} count={heldCount} open={false} target onToggle={noop} onEdit={noop} />
+          </div>
+        ) : active ? (
+          <TiltCard x={dragX} y={dragY} lift={lift} inFolder={!!groupOf(active)}>
             <Card t={active} project={showProject && active.project ? projectName.get(active.project) : undefined} lifted />
           </TiltCard>
         ) : null}
@@ -537,7 +931,7 @@ const dropIntoPlace: DropAnimation = {
  * a little into the direction of travel. Speed drives the angles, springs smooth them, and
  * everything is scaled by `lift`, so the card is perfectly flat when lift is 0.
  */
-function TiltCard({ x, y, lift, children }: { x: MotionValue<number>; y: MotionValue<number>; lift: MotionValue<number>; children: ReactNode }) {
+function TiltCard({ x, y, lift, inFolder, children }: { x: MotionValue<number>; y: MotionValue<number>; lift: MotionValue<number>; inFolder: boolean; children: ReactNode }) {
   const still = useReducedMotion();
   const vx = useVelocity(x);
   const vy = useVelocity(y);
@@ -553,14 +947,28 @@ function TiltCard({ x, y, lift, children }: { x: MotionValue<number>; y: MotionV
   // The plain outer div matters: on drop dnd-kit measures the overlay's only child to work out
   // where to land. If that child were the scaled and rotated element, its bounding box would be
   // wider and taller than the card and the card would land off its slot (to the right and down).
+  // A card taken from a folder keeps the folder's indent, so it is as wide as it was in its slot.
   return (
-    <div>
+    <div className={inFolder ? FOLDER_INDENT : undefined}>
       <motion.div style={{ rotateX, rotateY, rotate, scale, transformPerspective: 600, transformOrigin: "50% 0%" }}>{children}</motion.div>
     </div>
   );
 }
 
-function Column({ status, count, children, onAdd, highlight }: { status: string; count: number; children: ReactNode; onAdd: () => void; highlight: boolean }) {
+/**
+ * A scrolling box cuts off everything outside it, and the outline of a record an agent has just
+ * changed is drawn outside the record. So the box itself keeps this much space above its first
+ * item; with none, the outline of the first item lost its upper edge.
+ */
+const SCROLL_TOP = "pt-1";
+
+/** What the plus of a column can make. */
+const ADD_OPTIONS = [
+  { value: "task", label: <span className="flex items-center gap-2"><Plus size={14} className="text-muted" /> New task</span> },
+  { value: "group", label: <span className="flex items-center gap-2"><FolderIcon state="add" size={14} className="text-muted" /> New group</span> },
+];
+
+function Column({ status, count, children, onAddTask, onAddGroup, highlight }: { status: string; count: number; children: ReactNode; onAddTask: () => void; onAddGroup: () => void; highlight: boolean }) {
   const { setNodeRef } = useDroppable({ id: status });
   const isOver = highlight;
   return (
@@ -571,20 +979,84 @@ function Column({ status, count, children, onAdd, highlight }: { status: string;
         isOver ? "border-[color-mix(in_oklab,var(--accent)_50%,transparent)] bg-[color-mix(in_oklab,var(--accent)_5%,var(--panel))]" : "border-line-soft bg-panel",
       )}
     >
-      <div className="flex items-center gap-2 px-3.5 pt-3 pb-2">
+      <div className="flex items-center gap-2 px-3.5 pt-3 pb-1">
         <span className="size-2 rounded-full" style={{ background: statusColor[status] }} />
         <span className="text-sm font-semibold">{statusLabel[status]}</span>
         <span className="text-xs tabular text-faint">{count}</span>
-        <IconButton label={`Add to ${statusLabel[status]}`} className="ml-auto size-6" onClick={onAdd}>
-          <Plus size={14} />
-        </IconButton>
+        {/* The plus asks what to add: a task, or a group (a folder) that starts in this column. */}
+        <Select
+          value=""
+          align="right"
+          className="ml-auto"
+          options={ADD_OPTIONS}
+          onChange={(what) => (what === "group" ? onAddGroup() : onAddTask())}
+          trigger={
+            <span data-tip={`Add to ${statusLabel[status]}`} aria-label={`Add to ${statusLabel[status]}`} className="grid size-6 place-items-center rounded-md text-muted transition-colors hover:bg-hover hover:text-text">
+              <Plus size={14} />
+            </span>
+          }
+        />
       </div>
-      <div data-flip-scope className="scroll-visible flex min-h-16 flex-1 flex-col gap-2 overflow-y-auto px-2 pb-2">{children}</div>
+      {/* No gap between the items: each carries its own space below (SLOT), so the pointer is
+          always over a card or a folder and never over a strip of the column between two of them. */}
+      {/* The space above the first card is inside the scrolling box (SCROLL_TOP), not in the header. */}
+      <div data-flip-scope className={clsx("scroll-visible flex min-h-16 flex-1 flex-col overflow-y-auto px-2", SCROLL_TOP)}>{children}</div>
     </div>
   );
 }
 
-function SortableCard({ t, project }: { t: RecordT; project?: string }) {
+/** Space below every card and folder of a column. */
+const SLOT = "pb-2";
+/** A card in an open folder stands to the right of a line that runs down from the folder. */
+const FOLDER_INDENT = "pl-3.5";
+const FOLDER_LINE = "relative before:absolute before:inset-y-0 before:left-1.5 before:w-px before:bg-line";
+
+/** An open folder's cards: they slide out from under the folder and back under it. */
+function FolderCards({ open, children }: { open: boolean; children: ReactNode }) {
+  const still = useReducedMotion();
+  return (
+    <AnimatePresence initial={false}>
+      {open && (
+        <motion.div
+          // Clipped only while it moves: a card that is being sorted must be free to leave its place.
+          initial={{ height: 0, opacity: 0, overflow: "hidden" }}
+          animate={{ height: "auto", opacity: 1, transitionEnd: { overflow: "visible" } }}
+          exit={{ height: 0, opacity: 0, overflow: "hidden" }}
+          transition={still ? { duration: 0 } : softSpring}
+          // The cards are held by their lower edge, so a growing box lets them down like a blind.
+          className="flex flex-col justify-end"
+        >
+          <div>{children}</div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}
+
+const noop = () => undefined;
+
+function BoardFolder({ status, target, children, ...head }: { status: string; children: ReactNode } & Parameters<typeof FolderHead>[0]) {
+  const id = folderId(status, head.group.id);
+  // The row of the folder is a place to drop a card on, and a thing to drag itself.
+  const drop = useDroppable({ id });
+  const drag = useDraggable({ id });
+  const setNodeRef = (el: HTMLDivElement | null) => {
+    drop.setNodeRef(el);
+    drag.setNodeRef(el);
+  };
+  // Only the pointer starts a drag: Enter and Space on the row open and close the folder.
+  const { onKeyDown: _keyboard, ...byPointer } = drag.listeners ?? {};
+  return (
+    <div className={clsx(drag.isDragging && "opacity-30")}>
+      <div ref={setNodeRef} {...byPointer} className={SLOT}>
+        <FolderHead {...head} target={target} />
+      </div>
+      <FolderCards open={head.open}>{children}</FolderCards>
+    </div>
+  );
+}
+
+function SortableCard({ t, project, inFolder }: { t: RecordT; project?: string; inFolder: boolean }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: t.id });
   return (
     <div
@@ -594,7 +1066,7 @@ function SortableCard({ t, project }: { t: RecordT; project?: string }) {
       style={{ transform: CSS.Translate.toString(transform), transition, willChange: "transform" }}
       {...attributes}
       {...listeners}
-      className={clsx("outline-none", isDragging && "opacity-30")}
+      className={clsx("outline-none", SLOT, inFolder && [FOLDER_INDENT, FOLDER_LINE], isDragging && "opacity-30")}
     >
       <Card t={t} project={project} />
     </div>
@@ -627,7 +1099,10 @@ function Card({ t, project, lifted }: { t: RecordT; project?: string; lifted?: b
       )}
     >
       <span className="absolute left-0 top-3 bottom-3 w-[3px] rounded-r-full" style={{ background: priorityColor[prio] }} />
-      <div className={clsx("text-sm leading-snug", done && "text-muted line-through decoration-faint")}>{title(t)}</div>
+      <div className={clsx("text-sm leading-snug", done && "text-muted line-through decoration-faint")}>
+        <TaskIcon name={str(t, "icon")} className="mr-1.5 -mt-0.5 inline-block text-muted" />
+        {title(t)}
+      </div>
       <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
         {project && <span className="max-w-[140px] truncate text-muted">{project}</span>}
         {tags.slice(0, 3).map((x) => (
@@ -645,9 +1120,11 @@ function Card({ t, project, lifted }: { t: RecordT; project?: string; lifted?: b
 
 type SortKey = "priority" | "due" | "status" | "title" | "updated";
 
-function ListView({ tasks, projectName, showProject }: { tasks: RecordT[]; projectName: Map<string, string>; showProject: boolean }) {
+function ListView({ tasks, folders, groupOf, onEditGroup, projectName, showProject }: { tasks: RecordT[]; projectName: Map<string, string>; showProject: boolean } & FolderProps) {
   const patch = useStore((s) => s.patch);
   const edit = useStore((s) => s.edit);
+  const toggleFolder = useToggleFolder();
+  const openQuickTask = useStore((s) => s.openQuickTask);
   const anon = useAnon();
   const [sort, setSort] = useState<SortKey>("priority");
   const sorted = useMemo(() => {
@@ -679,6 +1156,57 @@ function ListView({ tasks, projectName, showProject }: { tasks: RecordT[]; proje
     </th>
   );
 
+
+  const rowSpring = { type: "spring", stiffness: 500, damping: 40 } as const;
+  /** One task; a task in an open folder stands under the folder's name. */
+  const row = (t: RecordT, inFolder: boolean) => {
+    const prio = str(t, "priority") || "medium";
+    const status = str(t, "status") || "todo";
+    return (
+      <motion.tr
+        key={t.id}
+        data-rec={t.id}
+        layout="position"
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        transition={rowSpring}
+        className={clsx("group border-b border-line-soft hover:bg-hover/60", anon.cls(t.project))}
+      >
+        <td className="pl-2">
+          <span className="block h-5 w-[3px] rounded-full" style={{ background: priorityColor[prio] }} />
+        </td>
+        <td className={clsx("py-2 pr-3", inFolder ? "pl-9" : "pl-3")}>
+          <TaskIcon name={str(t, "icon")} className="mr-1.5 -mt-0.5 inline-block text-muted" />
+          {taskColor[str(t, "color")] && <span className="mr-2 inline-block size-2 rounded-full align-middle" style={{ background: taskColor[str(t, "color")] }} />}
+          <button className={clsx("text-left hover:text-accent", status === "done" && "text-muted line-through")} onClick={() => edit(t.id)}>
+            {title(t)}
+          </button>
+          {list(t, "tags").length > 0 && <span className="ml-2 text-xs text-faint">{list(t, "tags").map((x) => `#${x}`).join(" ")}</span>}
+        </td>
+        {showProject && <td className="px-3 py-2 text-xs text-muted">{t.project ? projectName.get(t.project) ?? t.project : "Global"}</td>}
+        <td className="px-3 py-1.5">
+          <Select
+            value={status}
+            onChange={(v) => patch(t.id, { status: v })}
+            options={TASK_STATUSES.map((s) => ({ value: s, label: statusLabel[s], color: statusColor[s] }))}
+            trigger={<Chip color={statusColor[status]}>{statusLabel[status]}</Chip>}
+          />
+        </td>
+        <td className="px-3 py-1.5">
+          <Select
+            value={prio}
+            onChange={(v) => patch(t.id, { priority: v })}
+            options={TASK_PRIORITIES.map((p) => ({ value: p, label: priorityLabel[p], color: priorityColor[p] }))}
+            trigger={<Chip color={priorityColor[prio]}>{priorityLabel[prio]}</Chip>}
+          />
+        </td>
+        <td className={clsx("px-3 py-2 text-xs tabular", isOverdue(t) ? "text-p1" : "text-muted")}>{str(t, "due") ? relDay(str(t, "due")) : "—"}</td>
+        <td className="px-3 py-2 text-xs text-faint tabular">{new Date(t.mtime).toLocaleDateString(LOCALE, { month: "short", day: "numeric" })}</td>
+      </motion.tr>
+    );
+  };
+
   return (
     <div className="h-full overflow-auto rounded-2xl border border-line bg-surface">
       <table className="w-full border-collapse text-sm">
@@ -695,58 +1223,33 @@ function ListView({ tasks, projectName, showProject }: { tasks: RecordT[]; proje
         </thead>
         <tbody>
           <AnimatePresence initial={false}>
-            {sorted.map((t) => {
-              const prio = str(t, "priority") || "medium";
-              const status = str(t, "status") || "todo";
-              return (
-                <motion.tr
-                  key={t.id}
-                  data-rec={t.id}
-                  layout="position"
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  exit={{ opacity: 0 }}
-                  transition={{ type: "spring", stiffness: 500, damping: 40 }}
-                  className={clsx("group border-b border-line-soft hover:bg-hover/60", anon.cls(t.project))}
-                >
-                  <td className="pl-2">
-                    <span className="block h-5 w-[3px] rounded-full" style={{ background: priorityColor[prio] }} />
-                  </td>
-                  <td className="px-3 py-2">
-                    {taskColor[str(t, "color")] && <span className="mr-2 inline-block size-2 rounded-full align-middle" style={{ background: taskColor[str(t, "color")] }} />}
-                    <button className={clsx("text-left hover:text-accent", status === "done" && "text-muted line-through")} onClick={() => edit(t.id)}>
-                      {title(t)}
-                    </button>
-                    {list(t, "tags").length > 0 && <span className="ml-2 text-xs text-faint">{list(t, "tags").map((x) => `#${x}`).join(" ")}</span>}
-                  </td>
-                  {showProject && <td className="px-3 py-2 text-xs text-muted">{t.project ? projectName.get(t.project) ?? t.project : "Global"}</td>}
-                  <td className="px-3 py-1.5">
-                    <Select
-                      value={status}
-                      onChange={(v) => patch(t.id, { status: v })}
-                      options={TASK_STATUSES.map((s) => ({ value: s, label: statusLabel[s], color: statusColor[s] }))}
-                      trigger={<Chip color={statusColor[status]}>{statusLabel[status]}</Chip>}
+            {folders.flatMap((g) => {
+              const inside = sorted.filter((t) => groupOf(t) === g.id);
+              const open = isOpen(g, LIST_PLACE);
+              return [
+                <motion.tr key={g.id} layout="position" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={rowSpring} className="border-b border-line-soft">
+                  <td colSpan={showProject ? 7 : 6} className="px-2 py-1.5">
+                    <FolderHead
+                      group={g}
+                      count={inside.length}
+                      open={open}
+                      onToggle={() => toggleFolder(g, LIST_PLACE)}
+                      onAdd={() => openQuickTask({ group: g.id, project: g.project })}
+                      onEdit={() => onEditGroup(g.id)}
                     />
                   </td>
-                  <td className="px-3 py-1.5">
-                    <Select
-                      value={prio}
-                      onChange={(v) => patch(t.id, { priority: v })}
-                      options={TASK_PRIORITIES.map((p) => ({ value: p, label: priorityLabel[p], color: priorityColor[p] }))}
-                      trigger={<Chip color={priorityColor[prio]}>{priorityLabel[prio]}</Chip>}
-                    />
-                  </td>
-                  <td className={clsx("px-3 py-2 text-xs tabular", isOverdue(t) ? "text-p1" : "text-muted")}>{str(t, "due") ? relDay(str(t, "due")) : "—"}</td>
-                  <td className="px-3 py-2 text-xs text-faint tabular">{new Date(t.mtime).toLocaleDateString(LOCALE, { month: "short", day: "numeric" })}</td>
-                </motion.tr>
-              );
+                </motion.tr>,
+                ...(open ? inside.map((t) => row(t, true)) : []),
+              ];
             })}
+            {sorted.filter((t) => !groupOf(t)).map((t) => row(t, false))}
           </AnimatePresence>
         </tbody>
       </table>
     </div>
   );
 }
+
 
 // ------------------------------------------------------------------ calendar
 
@@ -901,6 +1404,7 @@ function CalTask({ t, onOpen }: { t: RecordT; onOpen: () => void }) {
       )}
     >
       <span className="size-1.5 shrink-0 rounded-full" style={{ background: priorityColor[str(t, "priority") || "medium"] }} />
+      <TaskIcon name={str(t, "icon")} size={12} className="shrink-0" />
       <span className="truncate">{title(t)}</span>
     </button>
   );
@@ -910,10 +1414,10 @@ function Unscheduled({ tasks, onOpen }: { tasks: RecordT[]; onOpen: (id: string)
   const { setNodeRef, isOver } = useDroppable({ id: "unscheduled" });
   return (
     <div ref={setNodeRef} className={clsx("flex w-64 shrink-0 flex-col rounded-2xl border bg-panel", isOver ? "border-accent" : "border-line-soft")}>
-      <div className="px-3.5 pt-3 pb-2 text-sm font-semibold">
+      <div className="px-3.5 pt-3 pb-1 text-sm font-semibold">
         No due date <span className="text-xs font-normal text-faint">{tasks.length}</span>
       </div>
-      <div data-flip-scope className="flex-1 space-y-0.5 overflow-y-auto px-2 pb-2">
+      <div data-flip-scope className={clsx("flex-1 space-y-0.5 overflow-y-auto px-2 pb-2", SCROLL_TOP)}>
         {tasks.map((t) => (
           <CalTask key={t.id} t={t} onOpen={() => onOpen(t.id)} />
         ))}

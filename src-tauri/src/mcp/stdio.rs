@@ -23,6 +23,9 @@ impl Host for StdioHost {
 }
 
 pub fn run(workspace_override: Option<String>) -> Result<()> {
+    if super::switched_off() {
+        anyhow::bail!(super::SWITCHED_OFF);
+    }
     let host = StdioHost { workspace_override };
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout();

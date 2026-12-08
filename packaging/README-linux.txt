@@ -18,6 +18,9 @@ No installer, no account, works offline.
 - Requires WebKitGTK 4.1 (package "libwebkit2gtk-4.1-0" on Debian and Ubuntu,
   "webkit2gtk4.1" on Fedora) and Git (optional: needed for repository history
   and workspace sync).
+- "Keep running in the tray" (Settings) needs a system tray and the library
+  libayatana-appindicator3 (package "libayatana-appindicator3-1" on Debian and
+  Ubuntu, "libayatana-appindicator-gtk3" on Fedora).
 
 "Open terminal" starts the first terminal it finds. To choose one, set the
 TERMINAL environment variable to its command.
