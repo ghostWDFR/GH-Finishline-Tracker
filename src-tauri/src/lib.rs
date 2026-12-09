@@ -1,5 +1,6 @@
 //! GH Finishline Tracker — filesystem-first developer workspace.
 
+pub mod agent_log;
 pub mod agent_rules;
 pub mod cli;
 pub mod commands;
@@ -133,6 +134,8 @@ pub fn run_app() {
             commands::path_info,
             commands::ws_git,
             commands::mcp_activity,
+            commands::agent_log_days,
+            commands::agent_log_day,
             commands::mcp_configure,
             commands::mcp_new_token,
             commands::save_preferences,

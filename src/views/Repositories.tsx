@@ -9,7 +9,7 @@ import { api, errorText, type Commit, type RecordT, type RepoStatus } from "../l
 import { daysBetween, normRepo, projectRepos, relDay, repoCustomName, repoLabel, repoNamesWithout, shortDate, title, today } from "../lib/meta";
 import { refreshRepo, useRemoteCheck, useRepoStatus } from "../lib/repos";
 import { useRecords, useStore } from "../lib/store";
-import { Button, Chip, Empty, IconButton, Label, Modal, PageHeader, Select, Spinner, spring } from "../components/ui";
+import { Button, Chip, Empty, IconButton, Label, Modal, PageHeader, Select, Spinner, spring, Switch } from "../components/ui";
 import { revealFolder } from "./Projects";
 import { bump, Heatmap, type DayCounts } from "../components/Heatmap";
 
@@ -296,19 +296,6 @@ function AddRepository({ initial, onClose }: { initial: string | null; onClose: 
   );
 }
 
-function Switch({ on, onChange, label }: { on: boolean; onChange: (v: boolean) => void; label: string }) {
-  return (
-    <button
-      role="switch"
-      aria-checked={on}
-      aria-label={label}
-      onClick={() => onChange(!on)}
-      className={clsx("relative h-5 w-9 shrink-0 rounded-full transition-colors duration-200", on ? "bg-ok" : "bg-line")}
-    >
-      <motion.span className="absolute top-0.5 size-4 rounded-full bg-white shadow" animate={{ left: on ? 18 : 2 }} transition={spring} />
-    </button>
-  );
-}
 
 export function RepoCard({ path, projectName, projectId, onRemove, expanded }: { path: string; projectName: string; projectId?: string; onRemove?: () => void; expanded?: boolean }) {
   const { status, loading } = useRepoStatus(path);

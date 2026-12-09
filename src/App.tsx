@@ -48,6 +48,12 @@ export default function App() {
         if (!section || hiddenSections(s.snap.config).has(section.view)) return;
         e.preventDefault();
         s.go({ view: section.view });
+      } else if (e.key === "Tab" && !typing && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && s.snap && !s.paletteOpen && !document.querySelector('[role="dialog"]')) {
+        // Tab shows or hides the sidebar instead of walking the focus over the buttons. In text
+        // fields, dialogs and the palette it still moves between the fields.
+        e.preventDefault();
+        (document.activeElement as HTMLElement | null)?.blur();
+        s.toggleSidebar();
       } else if (!typing && !e.ctrlKey && !e.altKey && isSlash(e) && s.snap) {
         e.preventDefault();
         s.setPalette(true);

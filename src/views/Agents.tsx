@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { api, errorText } from "../lib/api";
 import { normRepo, projectRepos, repoLabel } from "../lib/meta";
 import { useRecords, useStore } from "../lib/store";
+import { AgentLogsPanel } from "../components/AgentLogs";
 import { Button, Dot, Label, Modal, PageHeader, Panel, Segmented, SpaceHint, spring, useSpaceToConfirm } from "../components/ui";
 
 export function useCopy() {
@@ -244,6 +245,7 @@ export function Agents() {
               </ul>
             </div>
           </Panel>
+          <AgentLogsPanel />
           <Panel
             title={
               <span className="flex items-center gap-2">
@@ -271,6 +273,7 @@ export function Agents() {
                         </span>
                         <span className="min-w-0 flex-1">
                           <span className={clsx("font-mono text-xs", a.ok ? "text-text" : "text-p1")}>{a.tool}</span>
+                          {a.agent && <span className="ml-2 text-2xs text-muted">{a.agent}</span>}
                           <span className="block truncate text-xs text-faint">{a.summary || " "}</span>
                         </span>
                         <span className="text-2xs tabular text-faint">{a.time.slice(11, 19)}</span>

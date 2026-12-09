@@ -49,6 +49,12 @@ pub struct Settings {
     pub tasks_view: String,
     /// Chart style of the subscription spending panel: "bars" | "line".
     pub spending_chart: String,
+    /// The sidebar is folded away; its tab on the left edge brings it back.
+    pub sidebar_collapsed: bool,
+    /// Per workspace (the key is its folder, as in `workspace`): task statuses whose columns are
+    /// not drawn on the Tasks page; their tasks stay as they are. A workspace that is not listed
+    /// hides only Archived.
+    pub hidden_columns: std::collections::BTreeMap<String, Vec<String>>,
     /// Closing the window keeps the program running, with an icon in the system tray. Off until
     /// the owner switches it on: a program that stays after its window is closed must be asked for.
     pub close_to_tray: bool,
@@ -83,6 +89,8 @@ impl Default for Settings {
             anonymous_shown: Default::default(),
             tasks_view: "board".into(),
             spending_chart: "bars".into(),
+            sidebar_collapsed: false,
+            hidden_columns: Default::default(),
             close_to_tray: false,
             notify_tasks: true,
             notify_payments: true,
@@ -278,5 +286,7 @@ mod tests {
     fn old_settings_without_tasks_view_load() {
         let s: Settings = serde_json::from_str(r#"{"theme":"light"}"#).unwrap();
         assert_eq!(s.tasks_view, "board");
+        assert!(!s.sidebar_collapsed);
+        assert!(s.hidden_columns.is_empty());
     }
 }

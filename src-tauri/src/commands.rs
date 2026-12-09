@@ -244,6 +244,18 @@ pub fn mcp_activity(state: S) -> Value {
     json!(state.activity.lock().iter().cloned().collect::<Vec<_>>())
 }
 
+/// The days of the workspace's agent log, newest first (`agent_log.rs`).
+#[tauri::command]
+pub fn agent_log_days(state: S) -> R<Vec<crate::agent_log::Day>> {
+    crate::agent_log::days(&state.ws().map_err(err)?.root).map_err(err)
+}
+
+/// The agent log of one day (`YYYY-MM-DD`), oldest call first.
+#[tauri::command]
+pub fn agent_log_day(state: S, date: String) -> R<Vec<crate::agent_log::Entry>> {
+    crate::agent_log::read_day(&state.ws().map_err(err)?.root, &date).map_err(err)
+}
+
 #[tauri::command]
 pub async fn mcp_configure(state: S<'_>, enabled: bool, port: u16) -> R<Value> {
     {
@@ -267,9 +279,22 @@ pub async fn mcp_new_token(state: S<'_>) -> R<Value> {
 }
 
 #[tauri::command]
-pub fn save_preferences(state: S, theme: Option<String>, editor_command: Option<String>, tasks_view: Option<String>, spending_chart: Option<String>) -> R<()> {
+pub fn save_preferences(state: S, theme: Option<String>, editor_command: Option<String>, tasks_view: Option<String>, spending_chart: Option<String>, sidebar_collapsed: Option<bool>, hidden_columns: Option<Vec<String>>) -> R<()> {
     {
         let mut s = state.settings.write();
+        if let Some(v) = hidden_columns {
+            if let Some(bad) = v.iter().find(|c| !crate::schema::TASK_STATUSES.contains(&c.as_str())) {
+                return Err(format!("Unknown task column \"{bad}\". Use one of: {}.", crate::schema::TASK_STATUSES.join(", ")));
+            }
+            // The choice belongs to the open workspace; other workspaces keep their own.
+            let Some(ws) = s.workspace.clone() else {
+                return Err("open a workspace first".into());
+            };
+            s.hidden_columns.insert(ws, v);
+        }
+        if let Some(v) = sidebar_collapsed {
+            s.sidebar_collapsed = v;
+        }
         if let Some(v) = spending_chart {
             if !matches!(v.as_str(), "bars" | "line") {
                 return Err(format!("Unknown chart style \"{v}\". Use bars or line."));

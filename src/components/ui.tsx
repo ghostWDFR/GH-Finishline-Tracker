@@ -306,6 +306,20 @@ export function Select({
   );
 }
 
+/** An on/off switch. */export function Switch({ on, onChange, label }: { on: boolean; onChange: (v: boolean) => void; label: string }) {
+  return (
+    <button
+      role="switch"
+      aria-checked={on}
+      aria-label={label}
+      onClick={() => onChange(!on)}
+      className={clsx("relative h-5 w-9 shrink-0 rounded-full transition-colors duration-200", on ? "bg-ok" : "bg-line")}
+    >
+      <motion.span className="absolute top-0.5 size-4 rounded-full bg-white shadow" animate={{ left: on ? 18 : 2 }} transition={spring} />
+    </button>
+  );
+}
+
 // ------------------------------------------------------------------ modal & drawer
 
 const LayerCtx = createContext(0);

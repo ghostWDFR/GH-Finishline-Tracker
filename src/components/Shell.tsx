@@ -1,9 +1,10 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import clsx from "clsx";
 import {
   BookOpen,
   Bot,
+  ChevronLeft,
   CreditCard,
   Wallet,
   Receipt,
@@ -241,104 +242,131 @@ export function Sidebar() {
     [projects],
   );
 
-  return (
-    <nav className="relative flex w-[232px] shrink-0 flex-col border-r border-line-soft bg-panel">
-      {/* While a task card is dragged, the board draws its "archive" and "delete" drop areas here. */}
-      <div id={SIDEBAR_DROP_ID} className="pointer-events-none absolute inset-0 z-30" />
-      <div className="px-3 pt-3">
-        <button
-          onClick={() => openQuickTask()}
-          className="group flex h-8.5 w-full items-center gap-2 rounded-lg bg-accent px-3 text-sm font-semibold text-accent-ink transition-[filter,transform] hover:brightness-110 active:scale-[0.98]"
-        >
-          <Plus size={16} strokeWidth={2.5} className="transition-transform group-hover:rotate-90" />
-          New task
-          <span className="ml-auto text-[11px] font-medium opacity-60">Ctrl N</span>
-        </button>
-      </div>
-      <div className="mt-3 flex flex-col gap-px px-2">
-        {/* A section switched off or on in Settings folds out of the list or back into it. */}
-        <AnimatePresence initial={false}>
-          {nav.map((n) => {
-            const active = route.view === n.view || (n.view === "projects" && route.view === "project");
-            return (
-              <motion.button
-                key={n.view}
-                initial={{ height: 0, opacity: 0 }}
-                animate={{ height: 32, opacity: 1 }}
-                exit={{ height: 0, opacity: 0 }}
-                transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-                onClick={() => go({ view: n.view })}
-                className={clsx(
-                  "relative flex shrink-0 items-center gap-2.5 overflow-hidden rounded-lg px-2.5 text-sm transition-colors",
-                  active ? "text-text" : "text-muted hover:text-text hover:bg-hover/60",
-                )}
-              >
-                {active && <motion.span layoutId="nav-active" className="absolute inset-0 rounded-lg bg-raised border border-line" transition={spring} />}
-                <span className="relative">{n.icon}</span>
-                <span className="relative flex-1 text-left">{n.label}</span>
-                {n.view === "tasks" && counts.tasks > 0 && (
-                  <span className={clsx("relative tabular text-xs", counts.overdue ? "text-p1" : "text-faint")}>
-                    {counts.overdue ? `${counts.overdue} late` : counts.tasks}
-                  </span>
-                )}
-                {n.view === "agents" && (
-                  <span className="relative">
-                    <Dot color={mcp?.running ? "var(--ok)" : "var(--faint)"} pulse={!!recentAgent} />
-                  </span>
-                )}
-              </motion.button>
-            );
-          })}
-        </AnimatePresence>
-      </div>
+  // Folded away or shown: remembered in settings.json, like the view of the Tasks page.
+  const collapsed = useStore((s) => !!s.info?.settings.sidebar_collapsed);
+  const dragging = useStore((s) => s.dragging);
+  const still = useReducedMotion();
+  const toggle = useStore((s) => s.toggleSidebar);
 
-      <div className="mt-5 flex items-center justify-between px-5 pb-1.5">
-        <span className="text-xs font-medium text-faint">Projects in play</span>
-      </div>
-      <div className="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto px-2 pb-2">
-        {live.map((p) => {
-          const active = route.view === "project" && route.id === p.id;
-          const prio = str(p, "priority");
-          return (
+  return (
+    <motion.div
+      className="relative z-20 shrink-0"
+      initial={false}
+      animate={{ width: collapsed ? 0 : 232 }}
+      transition={still ? { duration: 0 } : { duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+    >
+      {/* The tab on the edge: folds the sidebar away or brings it back. */}
+      <button
+        onClick={toggle}
+        data-tip={collapsed ? "Show the sidebar (Tab)" : "Hide the sidebar (Tab)"}
+        aria-label={collapsed ? "Show the sidebar" : "Hide the sidebar"}
+        aria-expanded={!collapsed}
+        className="absolute left-full top-1/2 z-40 flex h-12 w-3.5 -translate-y-1/2 items-center justify-center rounded-r-md border border-l-0 border-line-soft bg-panel text-faint transition-[color,width] hover:w-4 hover:text-text"
+      >
+        <ChevronLeft size={12} strokeWidth={2.5} className={clsx("transition-transform duration-200", collapsed && "rotate-180")} />
+      </button>
+      {/* While a card is held, a folded sidebar lies over the page (the board does not move under
+          the card) so that its archive and delete areas can be reached. */}
+      <div className={clsx("h-full", collapsed && dragging ? "absolute inset-y-0 left-0 z-30 w-[232px] shadow-2xl" : "overflow-hidden")}>
+        <nav className="relative flex h-full w-[232px] shrink-0 flex-col border-r border-line-soft bg-panel" inert={(collapsed && !dragging) || undefined}>
+          {/* While a task card is dragged, the board draws its "archive" and "delete" drop areas here. */}
+          <div id={SIDEBAR_DROP_ID} className="pointer-events-none absolute inset-0 z-30" />
+          <div className="px-3 pt-3">
             <button
-              key={p.id}
-              onClick={() => go({ view: "project", id: p.id })}
+              onClick={() => openQuickTask()}
+              className="group flex h-8.5 w-full items-center gap-2 rounded-lg bg-accent px-3 text-sm font-semibold text-accent-ink transition-[filter,transform] hover:brightness-110 active:scale-[0.98]"
+            >
+              <Plus size={16} strokeWidth={2.5} className="transition-transform group-hover:rotate-90" />
+              New task
+              <span className="ml-auto text-[11px] font-medium opacity-60">Ctrl N</span>
+            </button>
+          </div>
+          <div className="mt-3 flex flex-col gap-px px-2">
+            {/* A section switched off or on in Settings folds out of the list or back into it. */}
+            <AnimatePresence initial={false}>
+              {nav.map((n) => {
+                const active = route.view === n.view || (n.view === "projects" && route.view === "project");
+                return (
+                  <motion.button
+                    key={n.view}
+                    initial={{ height: 0, opacity: 0 }}
+                    animate={{ height: 32, opacity: 1 }}
+                    exit={{ height: 0, opacity: 0 }}
+                    transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                    onClick={() => go({ view: n.view })}
+                    className={clsx(
+                      "relative flex shrink-0 items-center gap-2.5 overflow-hidden rounded-lg px-2.5 text-sm transition-colors",
+                      active ? "text-text" : "text-muted hover:text-text hover:bg-hover/60",
+                    )}
+                  >
+                    {active && <motion.span layoutId="nav-active" className="absolute inset-0 rounded-lg bg-raised border border-line" transition={spring} />}
+                    <span className="relative">{n.icon}</span>
+                    <span className="relative flex-1 text-left">{n.label}</span>
+                    {n.view === "tasks" && counts.tasks > 0 && (
+                      <span className={clsx("relative tabular text-xs", counts.overdue ? "text-p1" : "text-faint")}>
+                        {counts.overdue ? `${counts.overdue} late` : counts.tasks}
+                      </span>
+                    )}
+                    {n.view === "agents" && (
+                      <span className="relative">
+                        <Dot color={mcp?.running ? "var(--ok)" : "var(--faint)"} pulse={!!recentAgent} />
+                      </span>
+                    )}
+                  </motion.button>
+                );
+              })}
+            </AnimatePresence>
+          </div>
+
+          <div className="mt-5 flex items-center justify-between px-5 pb-1.5">
+            <span className="text-xs font-medium text-faint">Projects in play</span>
+          </div>
+          <div className="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto px-2 pb-2">
+            {live.map((p) => {
+              const active = route.view === "project" && route.id === p.id;
+              const prio = str(p, "priority");
+              return (
+                <button
+                  key={p.id}
+                  onClick={() => go({ view: "project", id: p.id })}
+                  className={clsx(
+                    "relative flex h-7.5 items-center gap-2.5 rounded-lg px-2.5 text-sm transition-colors",
+                    active ? "text-text" : "text-muted hover:text-text hover:bg-hover/60",
+                  )}
+                >
+                  {active && <motion.span layoutId="nav-active" className="absolute inset-0 rounded-lg bg-raised border border-line" transition={spring} />}
+                  <span className="relative h-3 w-1 rounded-full" style={{ background: priorityColor[prio] ?? "var(--faint)" }} />
+                  <span className={clsx("relative flex-1 truncate text-left", anon.cls(p.id))}>{title(p)}</span>
+                  <span className="relative tabular text-2xs text-faint">{prio}</span>
+                </button>
+              );
+            })}
+            {live.length === 0 && <p className="px-3 py-2 text-xs text-faint">Active projects appear here.</p>}
+          </div>
+
+          <div className="flex flex-col gap-px border-t border-line-soft p-2">
+            <button
+              onClick={() => go({ view: "support" })}
               className={clsx(
-                "relative flex h-7.5 items-center gap-2.5 rounded-lg px-2.5 text-sm transition-colors",
-                active ? "text-text" : "text-muted hover:text-text hover:bg-hover/60",
+                "group flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-sm",
+                route.view === "support" ? "bg-raised text-text" : "text-muted hover:bg-hover/60 hover:text-text",
               )}
             >
-              {active && <motion.span layoutId="nav-active" className="absolute inset-0 rounded-lg bg-raised border border-line" transition={spring} />}
-              <span className="relative h-3 w-1 rounded-full" style={{ background: priorityColor[prio] ?? "var(--faint)" }} />
-              <span className={clsx("relative flex-1 truncate text-left", anon.cls(p.id))}>{title(p)}</span>
-              <span className="relative tabular text-2xs text-faint">{prio}</span>
+              <Heart size={16} className={clsx("transition-colors", route.view === "support" ? "text-p1" : "group-hover:text-p1")} /> Support the project
             </button>
-          );
-        })}
-        {live.length === 0 && <p className="px-3 py-2 text-xs text-faint">Active projects appear here.</p>}
+            <button
+              onClick={() => go({ view: "settings" })}
+              className={clsx(
+                "flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-sm",
+                route.view === "settings" ? "bg-raised text-text" : "text-muted hover:bg-hover/60 hover:text-text",
+              )}
+            >
+              <Settings size={16} /> Settings
+            </button>
+          </div>
+        </nav>
       </div>
-
-      <div className="flex flex-col gap-px border-t border-line-soft p-2">
-        <button
-          onClick={() => go({ view: "support" })}
-          className={clsx(
-            "group flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-sm",
-            route.view === "support" ? "bg-raised text-text" : "text-muted hover:bg-hover/60 hover:text-text",
-          )}
-        >
-          <Heart size={16} className={clsx("transition-colors", route.view === "support" ? "text-p1" : "group-hover:text-p1")} /> Support the project
-        </button>
-        <button
-          onClick={() => go({ view: "settings" })}
-          className={clsx(
-            "flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-sm",
-            route.view === "settings" ? "bg-raised text-text" : "text-muted hover:bg-hover/60 hover:text-text",
-          )}
-        >
-          <Settings size={16} /> Settings
-        </button>
-      </div>
-    </nav>
+    </motion.div>
   );
 }
 

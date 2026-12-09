@@ -41,6 +41,10 @@ interface State {
   quickTask: { open: boolean; project?: string | null; status?: string; group?: string };
   editing: string | null; // record id open in the side panel
   activity: Activity[];
+  /** A task card is being dragged: a folded sidebar opens for its archive and delete areas. */
+  dragging: boolean;
+  /** Folds the sidebar away or brings it back; remembered in settings.json. */
+  toggleSidebar: () => void;
   lastExternal: number; // timestamp of the last external change (for the status pulse)
 
   boot: () => Promise<void>;
@@ -75,6 +79,14 @@ export const useStore = create<State>((set, get) => ({
   quickTask: { open: false },
   editing: null,
   activity: [],
+  dragging: false,
+  toggleSidebar: () => {
+    const info = get().info;
+    if (!info) return;
+    const next = !info.settings.sidebar_collapsed;
+    set({ info: { ...info, settings: { ...info.settings, sidebar_collapsed: next } } });
+    api.savePreferences({ sidebarCollapsed: next }).catch(() => undefined);
+  },
   lastExternal: 0,
 
   boot: async () => {

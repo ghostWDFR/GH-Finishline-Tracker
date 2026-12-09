@@ -134,6 +134,13 @@ function visible(s: Seen): { left: number; top: number; hidden: boolean } {
   return { left: rect.left, top: rect.top < clip.top ? clip.top : clip.bottom - rect.height, hidden: true };
 }
 
+/**
+ * Layer of a card in the air: one an agent moved (the ghost here) and one held or landing on the
+ * board (`DragOverlay` in Tasks). Above the page and the title bar (z-50), below the backdrop (z-60)
+ * and the side panel (z-70) of an open task, so the card passes under the panel, never over it.
+ */
+export const CARD_IN_AIR_Z = 55;
+
 function ghostOf(el: HTMLElement, rect: DOMRect): HTMLElement {
   const ghost = el.cloneNode(true) as HTMLElement;
   for (const node of [ghost, ...ghost.querySelectorAll<HTMLElement>("[data-flip], [data-rec], [data-tip]")]) {
@@ -148,7 +155,7 @@ function ghostOf(el: HTMLElement, rect: DOMRect): HTMLElement {
     width: `${rect.width}px`,
     height: `${rect.height}px`,
     margin: "0",
-    zIndex: "250",
+    zIndex: String(CARD_IN_AIR_Z),
     pointerEvents: "none",
     visibility: "visible",
     willChange: "transform",

@@ -39,6 +39,8 @@ export function useAnon() {
       name: (p: RecordT) => createElement("span", { className: anonCls(hidden(p.id)) }, title(p)),
       /** Agent activity lines mention ids like `project=my-game` or `id=task-my-game-001`. */
       activity: (a: Activity) => on && [...set].some((id) => a.summary.includes(`=${id}`) || a.summary.includes(`-${id}-`)),
+      /** A line of the agent log: hidden when its arguments or changes name a hidden project's id. */
+      logText: (text: string) => on && [...set].some((id) => text.includes(id)),
     };
   }, [on, ids, shown]);
 }

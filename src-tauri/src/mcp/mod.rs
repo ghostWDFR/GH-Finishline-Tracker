@@ -46,6 +46,8 @@ pub struct Activity {
     pub summary: String,
     pub transport: String,
     pub client: Option<String>,
+    /// The agent by name ("Claude", "Codex", …), see `agent_log::agent_name`.
+    pub agent: String,
 }
 
 /// Where tool calls get their context and report what they did.
@@ -100,11 +102,37 @@ pub fn handle(host: &dyn Host, msg: &Value, transport: &str, client: Option<&str
             let name = params.get("name").and_then(Value::as_str).unwrap_or("").to_string();
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
             let write = tools::is_write(&name);
-            let outcome = host.context().and_then(|ctx| tools::call(&ctx, &name, &args));
+            let ctx = host.context();
+            let outcome = match &ctx {
+                Ok(ctx) => tools::call(ctx, &name, &args),
+                Err(e) => Err(anyhow::anyhow!("{e}")),
+            };
             let (ok, text, structured) = match outcome {
                 Ok(v) => (true, serde_json::to_string_pretty(&v).unwrap_or_default(), Some(v)),
                 Err(e) => (false, format!("Error: {e}"), None),
             };
+            let agent = crate::agent_log::agent_name(client);
+            // The day's log in the workspace: who called what, and what it changed.
+            if let Ok(ctx) = &ctx {
+                let entry = crate::agent_log::Entry {
+                    time: crate::fsutil::now_iso(),
+                    agent: agent.clone(),
+                    client: client.map(str::to_string),
+                    transport: transport.to_string(),
+                    tool: name.clone(),
+                    ok,
+                    write,
+                    args: crate::agent_log::short_args(&args),
+                    changes: match (&structured, ok && write) {
+                        (Some(v), true) => crate::agent_log::describe(&name, &args, v),
+                        _ => Vec::new(),
+                    },
+                    error: (!ok).then(|| text.trim_start_matches("Error: ").chars().take(500).collect()),
+                };
+                if let Err(e) = crate::agent_log::append(&ctx.ws.root, &entry) {
+                    eprintln!("[finishline-mcp] the agent log could not be written: {e}");
+                }
+            }
             host.record(Activity {
                 time: crate::fsutil::now_iso(),
                 tool: name.clone(),
@@ -113,6 +141,7 @@ pub fn handle(host: &dyn Host, msg: &Value, transport: &str, client: Option<&str
                 summary: if ok { summarize(&args) } else { text.chars().take(200).collect() },
                 transport: transport.to_string(),
                 client: client.map(str::to_string),
+                agent,
             });
             if ok && write {
                 host.workspace_changed();

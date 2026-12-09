@@ -30,13 +30,20 @@ pub fn run(workspace_override: Option<String>) -> Result<()> {
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout();
     eprintln!("[finishline-mcp] stdio server ready");
+    // One client per STDIO server: the one that named itself at `initialize`.
+    let mut client: Option<String> = None;
     for line in stdin.lock().lines() {
         let line = line?;
         if line.trim().is_empty() {
             continue;
         }
         let reply = match serde_json::from_str::<serde_json::Value>(&line) {
-            Ok(v) => handle_payload(&host, &v, "stdio", None),
+            Ok(v) => {
+                if let Some(c) = crate::agent_log::client_of_initialize(&v) {
+                    client = Some(c);
+                }
+                handle_payload(&host, &v, "stdio", client.as_deref())
+            }
             Err(e) => Some(serde_json::json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": format!("parse error: {e}")}})),
         };
         if let Some(r) = reply {

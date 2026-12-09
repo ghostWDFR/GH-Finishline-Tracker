@@ -275,12 +275,54 @@ fn execute(tokens: &[String], workspace: Option<&str>) -> Result<Output> {
             }
             let args = build_args(&def, &tokens[1..])?;
             let ctx = context(workspace)?;
-            Ok(Output::Json(tools::call(&ctx, def["name"].as_str().unwrap_or(""), &args)?))
+            let name = def["name"].as_str().unwrap_or("");
+            let outcome = tools::call(&ctx, name, &args);
+            log_call(&ctx, name, &args, &outcome);
+            Ok(Output::Json(outcome?))
         }
     }
 }
 
 /// Entry point. `args` are the tokens after `--cli`. Returns the process exit code.
+/// Who runs the command: `FINISHLINE_AGENT` when it is set, else an agent recognised by the
+/// variables it sets for the commands it runs; `None` for a person at a terminal.
+fn cli_client() -> Option<String> {
+    if let Some(v) = std::env::var("FINISHLINE_AGENT").ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty()) {
+        return Some(v);
+    }
+    if std::env::var_os("CLAUDECODE").is_some() {
+        return Some("claude-code".into());
+    }
+    if std::env::vars_os().any(|(k, _)| k.to_string_lossy().starts_with("CODEX_")) {
+        return Some("codex".into());
+    }
+    None
+}
+
+/// A command is written to the day's agent log like an MCP call (`agent_log.rs`).
+fn log_call(ctx: &tools::Ctx, name: &str, args: &Value, outcome: &Result<Value>) {
+    let client = cli_client();
+    let write = tools::is_write(name);
+    let entry = crate::agent_log::Entry {
+        time: crate::fsutil::now_iso(),
+        agent: if client.is_some() { crate::agent_log::agent_name(client.as_deref()) } else { "Command line".into() },
+        client,
+        transport: "cli".into(),
+        tool: name.to_string(),
+        ok: outcome.is_ok(),
+        write,
+        args: crate::agent_log::short_args(args),
+        changes: match outcome {
+            Ok(v) if write => crate::agent_log::describe(name, args, v),
+            _ => Vec::new(),
+        },
+        error: outcome.as_ref().err().map(|e| e.to_string().chars().take(500).collect()),
+    };
+    if let Err(e) = crate::agent_log::append(&ctx.ws.root, &entry) {
+        eprintln!("the agent log could not be written: {e}");
+    }
+}
+
 pub fn run(args: &[String]) -> i32 {
     let mut tokens: Vec<String> = Vec::new();
     let mut workspace: Option<String> = None;

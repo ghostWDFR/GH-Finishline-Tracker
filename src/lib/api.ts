@@ -41,6 +41,11 @@ export interface Settings {
   anonymous_shown: Record<string, string[]>;
   tasks_view: "board" | "list" | "calendar";
   spending_chart: "bars" | "line";
+  /** The sidebar is folded away; its tab on the left edge brings it back. */
+  sidebar_collapsed: boolean;
+  /** Per workspace folder: task statuses whose columns are not drawn on the Tasks page.
+   *  A workspace that is not listed hides only Archived. */
+  hidden_columns: Record<string, string[]>;
   /** Closing the window keeps the program running, with an icon in the system tray. */
   close_to_tray: boolean;
   /** Notices in the corner of the screen: tasks due or overdue, payments, reports from agents. */
@@ -102,6 +107,33 @@ export interface Activity {
   summary: string;
   transport: string;
   client: string | null;
+  /** The agent by name: "Claude", "Codex", "Cursor", … */
+  agent: string;
+}
+
+/** One line of the workspace's agent log (`Logs/Agents/<date>.jsonl`). */
+export interface LogEntry {
+  time: string;
+  agent: string;
+  client?: string;
+  /** "http", "stdio" or "cli". */
+  transport: string;
+  tool: string;
+  ok: boolean;
+  write: boolean;
+  args?: Record<string, unknown>;
+  /** What changed in the workspace, one line per change. */
+  changes?: string[];
+  error?: string;
+}
+
+/** One day of the agent log. */
+export interface LogDay {
+  date: string;
+  calls: number;
+  writes: number;
+  errors: number;
+  agents: string[];
 }
 
 export interface Commit {
@@ -250,10 +282,12 @@ export const api = {
   pathInfo: (path: string) => invoke<{ exists: boolean; is_repo: boolean }>("path_info", { path }),
   wsGit: (action: string, extra?: { message?: string; url?: string }) => invoke<unknown>("ws_git", { action, ...extra }),
   mcpActivity: () => invoke<Activity[]>("mcp_activity"),
+  agentLogDays: () => invoke<LogDay[]>("agent_log_days"),
+  agentLogDay: (date: string) => invoke<LogEntry[]>("agent_log_day", { date }),
   mcpConfigure: (enabled: boolean, port: number) => invoke<McpInfo>("mcp_configure", { enabled, port }),
   /** Replaces the access token; clients that use the old one are refused from then on. */
   mcpNewToken: () => invoke<McpInfo>("mcp_new_token"),
-  savePreferences: (p: { theme?: string; editorCommand?: string; tasksView?: string; spendingChart?: string }) => invoke<void>("save_preferences", p),
+  savePreferences: (p: { theme?: string; editorCommand?: string; tasksView?: string; spendingChart?: string; sidebarCollapsed?: boolean; hiddenColumns?: string[] }) => invoke<void>("save_preferences", p),
   /** Saves the tray and notice choices and applies them at once. */
   setBackground: (options: Background) => invoke<Settings>("set_background", { options }),
   notices: () => invoke<Notice[]>("notices"),

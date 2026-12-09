@@ -32,6 +32,23 @@ type Shared = Arc<dyn Host>;
 struct Server {
     host: Shared,
     token: Arc<str>,
+    /// Session id (`Mcp-Session-Id`, given at `initialize`) → what the client called itself, so
+    /// that every later call can be put down to its agent in the log.
+    sessions: Arc<std::sync::Mutex<std::collections::HashMap<String, String>>>,
+}
+
+/// The most sessions remembered; past it the table starts over (a forgotten session's calls are
+/// then logged under its User-Agent).
+const MAX_SESSIONS: usize = 256;
+
+fn new_session_id() -> String {
+    let mut bytes = [0u8; 16];
+    if getrandom::fill(&mut bytes).is_err() {
+        // Without random bytes from the system the time still keeps sessions apart.
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        bytes.copy_from_slice(&t.to_le_bytes());
+    }
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// True when the request carries the access token. The comparison takes the same time for a
@@ -85,14 +102,38 @@ async fn post_mcp(State(server): State<Server>, headers: HeaderMap, body: Bytes)
             return (StatusCode::BAD_REQUEST, axum::Json(err)).into_response();
         }
     };
-    let client = headers.get("user-agent").and_then(|v| v.to_str().ok()).map(|s| s.chars().take(60).collect::<String>());
+    let user_agent = headers.get("user-agent").and_then(|v| v.to_str().ok()).map(|s| s.chars().take(60).collect::<String>());
+    // The agent is known by the `clientInfo` it sent at `initialize`; later calls carry the
+    // session id given then. Without one, the User-Agent is all there is.
+    let mut new_session = None;
+    let client = match crate::agent_log::client_of_initialize(&payload) {
+        Some(c) => {
+            let id = new_session_id();
+            let mut map = server.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            if map.len() >= MAX_SESSIONS {
+                map.clear();
+            }
+            map.insert(id.clone(), c.clone());
+            new_session = Some(id);
+            Some(c)
+        }
+        None => headers
+            .get("mcp-session-id")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|id| server.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(id).cloned())
+            .or(user_agent),
+    };
     let host2 = host.clone();
     // Tool calls do blocking filesystem/git work: keep them off the async workers.
     let result = tokio::task::spawn_blocking(move || handle_payload(host2.as_ref(), &payload, "http", client.as_deref())).await.ok().flatten();
-    match result {
+    let mut res = match result {
         Some(v) => axum::Json(v).into_response(),
         None => StatusCode::ACCEPTED.into_response(),
+    };
+    if let Some(id) = new_session.and_then(|id| axum::http::HeaderValue::from_str(&id).ok()) {
+        res.headers_mut().insert("mcp-session-id", id);
     }
+    res
 }
 
 async fn get_mcp() -> Response {
@@ -112,7 +153,7 @@ pub async fn start(host: Shared, port: u16, token: String) -> anyhow::Result<Ser
     let app = Router::new()
         .route("/mcp", post(post_mcp).get(get_mcp).delete(|| async { StatusCode::OK }))
         .route("/", get(health))
-        .with_state(Server { host, token: token.into() });
+        .with_state(Server { host, token: token.into(), sessions: Default::default() });
     let (tx, rx) = oneshot::channel::<()>();
     tokio::spawn(async move {
         let _ = axum::serve(listener, app)

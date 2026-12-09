@@ -23,7 +23,7 @@ import { animate, AnimatePresence, motion, useMotionValue, useReducedMotion, use
 import clsx from "clsx";
 import { createPortal } from "react-dom";
 import { SIDEBAR_DROP_ID } from "../components/Shell";
-import { Archive, Ban, CalendarDays, ChevronLeft, ChevronRight, Columns3, List, Pencil, Plus, Search, Trash2, X } from "lucide-react";
+import { Archive, Ban, CalendarDays, Eye, ChevronLeft, ChevronRight, Columns3, List, Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, errorText, type Fields, type RecordT } from "../lib/api";
 import {
@@ -43,9 +43,9 @@ import {
   today,
   LOCALE, plural, taskCardStyle, taskColor, TASK_COLORS, taskColorLabel } from "../lib/meta";
 import { useRecord, useRecords, useStore } from "../lib/store";
-import { pauseAgentMotion } from "../lib/agentMotion";
+import { CARD_IN_AIR_Z, pauseAgentMotion } from "../lib/agentMotion";
 import { anonCls, useAnon } from "../lib/anon";
-import { Button, Chip, Empty, IconButton, Label, Modal, PageHeader, Segmented, Select, softSpring, SpaceHint, spring, useSpaceToConfirm } from "../components/ui";
+import { Button, Chip, Empty, IconButton, Label, Modal, PageHeader, Segmented, Select, softSpring, SpaceHint, spring, Switch, useOutside, useSpaceToConfirm } from "../components/ui";
 import { FolderIcon, TaskIcon } from "../components/TaskIcon";
 import { bump, Heatmap, type DayCounts } from "../components/Heatmap";
 
@@ -81,7 +81,18 @@ export function Tasks({ projectId, embedded }: { projectId?: string; embedded?: 
   const [project, setProject] = useState<string>(projectId ?? "all");
   const [prio, setPrio] = useState("all");
   const [q, setQ] = useState("");
-  const [showArchived, setShowArchived] = useState(false);
+  // Columns switched off in the Columns menu: their tasks stay as they are, only not drawn.
+  // Remembered in settings.json for each workspace; Archived is off until the owner turns it on.
+  const hiddenList = useStore((s) => s.info?.settings.hidden_columns?.[s.info.settings.workspace ?? ""]);
+  const hidden = useMemo(() => new Set(hiddenList ?? ["archived"]), [hiddenList]);
+  const setHidden = (next: Set<string>) => {
+    const info = useStore.getState().info;
+    if (!info) return;
+    const list = COLUMN_IDS.filter((c) => next.has(c));
+    const ws = info.settings.workspace ?? "";
+    useStore.setState({ info: { ...info, settings: { ...info.settings, hidden_columns: { ...info.settings.hidden_columns, [ws]: list } } } });
+    api.savePreferences({ hiddenColumns: list }).catch(() => undefined);
+  };
   const openQuickTask = useStore((s) => s.openQuickTask);
 
   useEffect(() => {
@@ -96,14 +107,14 @@ export function Tasks({ projectId, embedded }: { projectId?: string; embedded?: 
   const tasks = useMemo(() => {
     const ql = q.toLowerCase().trim();
     return all.filter((t) => {
-      if (!showArchived && str(t, "status") === "archived") return false;
+      if (hidden.has(str(t, "status") || "todo")) return false;
       if (project === "global" && t.project) return false;
       if (project !== "all" && project !== "global" && t.project !== project) return false;
       if (prio !== "all" && str(t, "priority") !== prio) return false;
       if (ql && !(title(t).toLowerCase().includes(ql) || list(t, "tags").some((x) => x.toLowerCase().includes(ql)) || t.id.includes(ql))) return false;
       return true;
     });
-  }, [all, project, prio, q, showArchived]);
+  }, [all, project, prio, q, hidden]);
 
   // A task that names a group that no longer exists is a task outside groups.
   const groupOf = useMemo<GroupOf>(() => {
@@ -122,8 +133,7 @@ export function Tasks({ projectId, embedded }: { projectId?: string; embedded?: 
   }, [groups, tasks, all, groupOf, prio, q, project]);
   const folderProps: FolderProps = { folders, groupOf, onEditGroup: (id) => setGroupForm({ id }), onNewGroup: (column) => setGroupForm({ column }) };
 
-  // With "Archived" ticked the board gets an extra Archived column; otherwise those cards are hidden.
-  const boardTasks = useMemo(() => (showArchived ? tasks : tasks.filter((t) => str(t, "status") !== "archived")), [tasks, showArchived]);
+  const columns = useMemo(() => COLUMN_IDS.filter((c) => !hidden.has(c)), [hidden]);
   const projectName = useMemo(() => new Map(projects.map((p) => [p.id, title(p)])), [projects]);
 
   // Heatmaps follow the project filter only, so they show the pace of work, not the current search.
@@ -176,13 +186,7 @@ export function Tasks({ projectId, embedded }: { projectId?: string; embedded?: 
         className="!h-8 !w-40"
         options={[{ value: "all", label: "Any priority" }, ...TASK_PRIORITIES.map((p) => ({ value: p, label: priorityLabel[p], color: priorityColor[p] }))]}
       />
-      <label className="ml-1 flex items-center gap-2 text-xs text-muted">
-        <input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} className="accent-[var(--accent)]" />
-        Archived
-      </label>
-      <Button size="sm" variant="ghost" icon={<FolderIcon state="add" size={15} />} onClick={() => setGroupForm({})}>
-        New group
-      </Button>
+      <ColumnsMenu hidden={hidden} onChange={setHidden} />
       <span className="ml-auto text-xs tabular text-faint">{plural(tasks.length, "task")}</span>
     </div>
   );
@@ -221,7 +225,7 @@ export function Tasks({ projectId, embedded }: { projectId?: string; embedded?: 
               Tasks are Markdown files in each project's Tasks folder, or in Tasks/Global.
             </Empty>
           ) : mode === "board" ? (
-            <Board tasks={boardTasks} {...folderProps} projectName={projectName} showProject={!projectId} showArchived={showArchived} />
+            <Board tasks={tasks} columns={columns} {...folderProps} projectName={projectName} showProject={!projectId} />
           ) : mode === "list" ? (
             <ListView tasks={tasks} {...folderProps} projectName={projectName} showProject={!projectId} />
           ) : (
@@ -231,6 +235,94 @@ export function Tasks({ projectId, embedded }: { projectId?: string; embedded?: 
       </AnimatePresence>
       <GroupEditor form={groupForm} onClose={() => setGroupForm(null)} project={project === "all" || project === "global" ? null : project} />
     </div>
+  );
+}
+
+// ------------------------------------------------------------------ columns menu
+
+/**
+ * Which board columns are drawn. Switching a column off hides it and its tasks on this page (board,
+ * list and calendar); the tasks themselves do not change. The last shown column cannot be switched off.
+ */
+function ColumnsMenu({ hidden, onChange }: { hidden: Set<string>; onChange: (next: Set<string>) => void }) {
+  const [open, setOpen] = useState(false);
+  const btn = useRef<HTMLSpanElement>(null);
+  const pop = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState({ top: 0, left: 0 });
+  useOutside(pop, () => setOpen(false), open);
+  useLayoutEffect(() => {
+    if (!open || !btn.current) return;
+    const r = btn.current.getBoundingClientRect();
+    setPos({ top: r.bottom + 6, left: r.left });
+  }, [open]);
+  const shown = COLUMN_IDS.length - hidden.size;
+  const toggle = (c: string) => {
+    const next = new Set(hidden);
+    if (next.has(c)) next.delete(c);
+    else next.add(c);
+    onChange(next);
+  };
+  return (
+    <>
+      <span ref={btn} className="ml-1">
+      <Button
+        size="sm"
+        variant="ghost"
+        icon={<Eye size={14} />}
+        onClick={(e) => {
+          e.stopPropagation();
+          setOpen((o) => !o);
+        }}
+        aria-expanded={open}
+        className={clsx(open && "bg-hover text-text")}
+      >
+        Columns
+        {hidden.size > 0 && <span className="tabular text-faint">{shown}/{COLUMN_IDS.length}</span>}
+      </Button>
+      </span>
+      {createPortal(
+        <AnimatePresence>
+          {open && (
+            <motion.div
+              ref={pop}
+              initial={{ opacity: 0, y: -4, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -4, scale: 0.98, transition: { duration: 0.1 } }}
+              transition={spring}
+              className="fixed z-[100] w-60 rounded-xl border border-line bg-surface p-1 shadow-[var(--shadow-pop)]"
+              style={{ top: pos.top, left: pos.left, transformOrigin: "top left" }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <p className="px-2.5 pb-1 pt-1.5 text-xs text-faint">Shown columns. Hidden tasks are not changed.</p>
+              {COLUMN_IDS.map((c) => {
+                const on = !hidden.has(c);
+                const last = on && shown === 1;
+                return (
+                  <div
+                    key={c}
+                    onClick={() => !last && toggle(c)}
+                    data-tip={last ? "At least one column stays shown" : undefined}
+                    className={clsx("flex h-8 items-center gap-2.5 rounded-lg px-2.5 text-sm", last ? "opacity-60" : "cursor-pointer hover:bg-hover")}
+                  >
+                    <span className="size-2 shrink-0 rounded-full" style={{ background: statusColor[c] }} />
+                    <span className={clsx("flex-1", on ? "text-text" : "text-muted")}>{statusLabel[c]}</span>
+                    <span onClick={(e) => e.stopPropagation()} className={clsx(last && "pointer-events-none")}>
+                      <Switch on={on} onChange={() => toggle(c)} label={`Show ${statusLabel[c]}`} />
+                    </span>
+                  </div>
+                );
+              })}
+              {hidden.size > 0 && (
+                <button onClick={() => onChange(new Set())} className="mt-1 flex h-8 w-full items-center rounded-lg border-t border-line-soft px-2.5 text-sm text-muted hover:bg-hover hover:text-text">
+                  Show all columns
+                </button>
+              )}
+            </motion.div>
+          )}
+        </AnimatePresence>,
+        document.body,
+      )}
+    </>
   );
 }
 
@@ -427,7 +519,7 @@ function sortColumn(ts: RecordT[]): RecordT[] {
  * Over a card -> that card (insert at its position); over empty column space -> the column (append).
  * Only when the pointer is outside every column do we fall back to the nearest corners.
  */
-/** Every column the board can show; "archived" appears only when archived tasks are shown. */
+/** Every column the board can show, in board order; the Columns menu switches each on or off. */
 const COLUMN_IDS: string[] = [...BOARD_STATUSES, "archived"];
 
 /** Drop areas shown in the sidebar while a card is dragged. */
@@ -464,6 +556,11 @@ const boardCollision: CollisionDetection = (args) => {
 
 /** Archive (grey) and delete (red) drop areas, drawn over the sidebar for the duration of a drag. */
 function SidebarDropZones() {
+  // A folded sidebar opens while the card is held, so that its drop areas can be reached.
+  useEffect(() => {
+    useStore.setState({ dragging: true });
+    return () => useStore.setState({ dragging: false });
+  }, []);
   const host = typeof document === "undefined" ? null : document.getElementById(SIDEBAR_DROP_ID);
   if (!host) return null;
   return createPortal(
@@ -538,8 +635,7 @@ function hop(c: Cols, id: string, overId: string): Cols {
   return { ...c, [from]: c[from].filter((x) => x !== id), [to]: dst };
 }
 
-function Board({ tasks, folders, groupOf, onEditGroup, onNewGroup, projectName, showProject, showArchived }: { tasks: RecordT[]; projectName: Map<string, string>; showProject: boolean; showArchived: boolean } & FolderProps) {
-  const columns = useMemo(() => (showArchived ? COLUMN_IDS : [...BOARD_STATUSES]), [showArchived]);
+function Board({ tasks, columns, folders, groupOf, onEditGroup, onNewGroup, projectName, showProject }: { tasks: RecordT[]; columns: string[]; projectName: Map<string, string>; showProject: boolean } & FolderProps) {
   const reload = useStore((s) => s.reload);
   const toast = useStore((s) => s.toast);
   const openQuickTask = useStore((s) => s.openQuickTask);
@@ -554,7 +650,9 @@ function Board({ tasks, folders, groupOf, onEditGroup, onNewGroup, projectName, 
     const shown: Record<string, { group: RecordT; count: number }[]> = {};
     const counts: Record<string, number> = {};
     const filled = new Set(tasks.map(groupOf));
-    const home = (g: RecordT) => (columns.includes(str(g, "column")) ? str(g, "column") : EMPTY_FOLDER_COLUMN);
+    // An empty folder waits in its own column; if that one is switched off, in "To do" or the first shown.
+    const fallback = columns.includes(EMPTY_FOLDER_COLUMN) ? EMPTY_FOLDER_COLUMN : columns[0];
+    const home = (g: RecordT) => (columns.includes(str(g, "column")) ? str(g, "column") : fallback);
     for (const s of columns) {
       const inCol = sortColumn(tasks.filter((t) => (str(t, "status") || "todo") === s));
       counts[s] = inCol.length;
@@ -886,7 +984,7 @@ function Board({ tasks, folders, groupOf, onEditGroup, onNewGroup, projectName, 
           </Button>
         </div>
       </Modal>
-      <DragOverlay dropAnimation={flyHome ? dropIntoPlace : null}>
+      <DragOverlay zIndex={CARD_IN_AIR_Z} dropAnimation={flyHome ? dropIntoPlace : null}>
         {heldFolder && byGroup.has(heldFolder.group) ? (
           <div className="shadow-[var(--shadow-pop)]">
             <FolderHead group={byGroup.get(heldFolder.group)!} count={heldCount} open={false} target onToggle={noop} onEdit={noop} />
@@ -1354,7 +1452,7 @@ function CalendarView({ tasks }: { tasks: RecordT[] }) {
         </div>
         <Unscheduled tasks={unscheduled} onOpen={edit} />
       </div>
-      <DragOverlay dropAnimation={null}>{drag && <div className="rounded-md border border-accent bg-surface px-2 py-1 text-xs shadow-[var(--shadow-pop)]">{title(drag)}</div>}</DragOverlay>
+      <DragOverlay zIndex={CARD_IN_AIR_Z} dropAnimation={null}>{drag && <div className="rounded-md border border-accent bg-surface px-2 py-1 text-xs shadow-[var(--shadow-pop)]">{title(drag)}</div>}</DragOverlay>
     </DndContext>
   );
 }
