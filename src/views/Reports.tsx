@@ -8,11 +8,12 @@ import { relDay, str, title } from "../lib/meta";
 import { useRecords, useStore } from "../lib/store";
 import { Button, Chip, Empty, Modal, PageHeader, Segmented } from "../components/ui";
 import { Markdown } from "../components/Markdown";
+import { tr, tx } from "../lib/i18n";
 
 export function Reports({ initialId }: { initialId?: string }) {
   return (
     <div className="flex h-full flex-col">
-      <PageHeader title="Reports" subtitle="Analyses written by your agents or by you. Findings, hypotheses and recommendations stay separate." />
+      <PageHeader title={tr("Reports")} subtitle={tr("Analyses written by your agents or by you. Findings, hypotheses and recommendations stay separate.")} />
       <div className="min-h-0 flex-1 px-8 pb-6">
         <ReportList initialId={initialId} tall />
       </div>
@@ -58,7 +59,7 @@ export function ReportList({ projectId, initialId, tall }: { projectId?: string;
     const ok = await patch(r.id, { status: archived ? "archived" : null });
     if (!ok) return;
     setSel(next);
-    toast(archived ? "Report archived" : "Report restored", "ok");
+    toast(archived ? tr("Report archived") : tr("Report restored"), "ok");
   };
 
   const remove = async () => {
@@ -69,7 +70,7 @@ export function ReportList({ projectId, initialId, tall }: { projectId?: string;
       setSel(next);
       setDeleting(null);
       await reload();
-      toast("Report deleted — moved to Archive/Deleted", "ok");
+      toast(tr("Report deleted — moved to Archive/Deleted"), "ok");
     } catch (e) {
       toast(errorText(e), "error");
     }
@@ -77,8 +78,8 @@ export function ReportList({ projectId, initialId, tall }: { projectId?: string;
 
   if (all.length === 0)
     return (
-      <Empty icon={<Sparkles size={20} />} title="No reports yet">
-        Ask an agent connected through the Agents page to review a project — it saves its report here with create_report.
+      <Empty icon={<Sparkles size={20} />} title={tr("No reports yet")}>
+        {tr("Ask an agent connected through the Agents page to review a project — it saves its report here with create_report.")}
       </Empty>
     );
 
@@ -95,15 +96,15 @@ export function ReportList({ projectId, initialId, tall }: { projectId?: string;
               setSel(undefined);
             }}
             options={[
-              { value: "active", label: `Reports · ${all.length - archivedCount}`, icon: <FileText size={13} /> },
-              { value: "archive", label: `Archive · ${archivedCount}`, icon: <Archive size={13} /> },
+              { value: "active", label: tr("Reports · {n}", { n: all.length - archivedCount }), icon: <FileText size={13} /> },
+              { value: "archive", label: tr("Archive · {n}", { n: archivedCount }), icon: <Archive size={13} /> },
             ]}
           />
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto p-2">
           {list.length === 0 && (
             <p className="px-3 py-6 text-center text-sm text-muted">
-              {box === "archive" ? "The archive is empty. Archive a report to keep it out of the way without deleting it." : "No active reports. Older ones are in the archive."}
+              {box === "archive" ? tr("The archive is empty. Archive a report to keep it out of the way without deleting it.") : tr("No active reports. Older ones are in the archive.")}
             </p>
           )}
           {list.map((r) => {
@@ -143,15 +144,15 @@ export function ReportList({ projectId, initialId, tall }: { projectId?: string;
               <div className="mb-4 flex items-center gap-2">
                 {isArchived(current) ? (
                   <Button size="sm" icon={<ArchiveRestore size={14} />} onClick={() => setArchived(current, false)}>
-                    Restore
+                    {tr("Restore")}
                   </Button>
                 ) : (
                   <Button size="sm" icon={<Archive size={14} />} onClick={() => setArchived(current, true)}>
-                    Archive
+                    {tr("Archive")}
                   </Button>
                 )}
                 <Button size="sm" variant="danger" icon={<Trash2 size={14} />} onClick={() => setDeleting({ id: current.id, title: title(current) })}>
-                  Delete
+                  {tr("Delete")}
                 </Button>
                 <span className="ml-auto min-w-0 truncate font-mono text-xs text-faint selectable">{current.path}</span>
               </div>
@@ -159,23 +160,23 @@ export function ReportList({ projectId, initialId, tall }: { projectId?: string;
                 <h2 className="display mr-2 text-lg font-semibold">{title(current)}</h2>
                 {str(current, "kind") && <Chip color="var(--violet)">{str(current, "kind")}</Chip>}
                 {str(current, "author") && <Chip>{str(current, "author")}</Chip>}
-                {isArchived(current) && <Chip>archived</Chip>}
+                {isArchived(current) && <Chip>{tr("archived")}</Chip>}
               </div>
               <Markdown text={current.body} />
             </motion.article>
           )}
         </AnimatePresence>
       </div>
-      <Modal open={!!deleting} onClose={() => setDeleting(null)} title="Delete this report?" width={420}>
+      <Modal open={!!deleting} onClose={() => setDeleting(null)} title={tr("Delete this report?")} width={420}>
         <p className="px-5 pt-2 text-sm text-muted">
-          <span className="text-text">{deleting?.title}</span> moves to <span className="font-mono text-text">Archive/Deleted/</span>, so you can restore it from there.
+          {tx("{title} moves to {folder}, so you can restore it from there.", { title: <span className="text-text">{deleting?.title}</span>, folder: <span className="font-mono text-text">Archive/Deleted/</span> })}
         </p>
         <div className="flex justify-end gap-2 p-5">
           <Button variant="ghost" onClick={() => setDeleting(null)}>
-            Keep report
+            {tr("Keep report")}
           </Button>
           <Button variant="danger" onClick={remove}>
-            Delete report
+            {tr("Delete report")}
           </Button>
         </div>
       </Modal>

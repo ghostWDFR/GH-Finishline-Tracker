@@ -7,6 +7,7 @@ import { api, errorText } from "../lib/api";
 import { useStore } from "../lib/store";
 import { Logo } from "../components/Shell";
 import { Button, Label, Modal, Spinner } from "../components/ui";
+import { tr, tx } from "../lib/i18n";
 
 /** First run: create a new workspace folder, or open one this app created before. */
 export function Welcome() {
@@ -22,7 +23,7 @@ export function Welcome() {
 
   /** "Open existing": only real workspaces open directly; anything else is explained. */
   const openExisting = async (path?: string) => {
-    const d = path ?? (await openDialog({ directory: true, title: "Open a workspace folder" }));
+    const d = path ?? (await openDialog({ directory: true, title: tr("Open a workspace folder") }));
     if (typeof d !== "string") return;
     setBusy(true);
     try {
@@ -41,7 +42,7 @@ export function Welcome() {
     try {
       const name = notWorkspace.split(/[\\/]/).filter(Boolean).pop() ?? "Workspace";
       await enter(await api.openWorkspace(notWorkspace, true, name));
-      toast("Workspace created in that folder — existing files were left untouched", "ok");
+      toast(tr("Workspace created in that folder — existing files were left untouched"), "ok");
       setNotWorkspace(null);
     } catch (e) {
       toast(errorText(e), "error");
@@ -76,23 +77,23 @@ export function Welcome() {
         className="relative w-[520px] rounded-3xl border border-line bg-surface/95 p-9 shadow-[var(--shadow-pop)] backdrop-blur"
       >
         <Logo size={34} />
-        <h1 className="display mt-5 text-2xl font-semibold leading-[1.1]">Get your projects over the line.</h1>
+        <h1 className="display mt-5 text-2xl font-semibold leading-[1.1]">{tr("Get your projects over the line.")}</h1>
         <p className="mt-3 text-[15px] text-muted">
-          GH Finishline Tracker keeps projects, tasks and subscriptions as plain Markdown files in a folder you choose. Edit them here, in any editor, or let your AI agents do it.
+          {tr("GH Finishline Tracker keeps projects, tasks and subscriptions as plain Markdown files in a folder you choose. Edit them here, in any editor, or let your AI agents do it.")}
         </p>
         <div className="mt-7 grid grid-cols-2 gap-3">
           <ChoiceButton
             primary
             icon={<FolderPlus size={18} />}
-            title="Create workspace"
-            hint="Make a new folder for your projects, tasks and subscriptions"
+            title={tr("Create workspace")}
+            hint={tr("Make a new folder for your projects, tasks and subscriptions")}
             onClick={() => setCreating(true)}
             disabled={busy}
           />
           <ChoiceButton
             icon={busy ? <Spinner /> : <FolderOpen size={18} />}
-            title="Open existing"
-            hint="A workspace folder you created earlier"
+            title={tr("Open existing")}
+            hint={tr("A workspace folder you created earlier")}
             onClick={() => openExisting()}
             disabled={busy}
           />
@@ -100,7 +101,7 @@ export function Welcome() {
         {recents.length > 0 && (
           <div className="mt-7">
             <div className="mb-2 flex items-center gap-1.5 text-xs text-faint">
-              <History size={12} /> Recent
+              <History size={12} />{" "}{tr("Recent")}
             </div>
             {recents.map((r) => (
               <button key={r} onClick={() => openExisting(r)} className="block w-full truncate rounded-lg px-2 py-1.5 text-left font-mono text-xs text-muted hover:bg-hover hover:text-text">
@@ -110,26 +111,24 @@ export function Welcome() {
           </div>
         )}
         <p className="mt-7 text-xs text-faint">
-          The workspace is where everything is stored as Markdown files. You choose it once; the app reopens it on every start. Your code repositories stay
-          where they are — the workspace only links to them.
+          {tr("The workspace is where everything is stored as Markdown files. You choose it once; the app reopens it on every start. Your code repositories stay where they are — the workspace only links to them.")}
         </p>
       </motion.div>
 
       <CreateWorkspace open={creating} onClose={() => setCreating(false)} onCreated={enter} onOpenExisting={(p) => (setCreating(false), openExisting(p))} />
 
-      <Modal open={!!notWorkspace} onClose={() => setNotWorkspace(null)} title="This folder is not a workspace" width={480}>
+      <Modal open={!!notWorkspace} onClose={() => setNotWorkspace(null)} title={tr("This folder is not a workspace")} width={480}>
         <div className="space-y-4 p-5 pt-3">
           <div className="selectable truncate rounded-lg bg-bg px-3 py-2 font-mono text-xs">{notWorkspace}</div>
           <p className="text-sm text-muted">
-            A workspace has a <span className="font-mono text-text">workspace.md</span> file. You can turn this folder into one — the app adds its files
-            and folders and leaves everything already there untouched — or choose another folder.
+            {tx("A workspace has a {file} file. You can turn this folder into one — the app adds its files and folders and leaves everything already there untouched — or choose another folder.", { file: <span className="font-mono text-text">workspace.md</span> })}
           </p>
           <div className="flex justify-end gap-2">
             <Button variant="ghost" onClick={() => (setNotWorkspace(null), openExisting())}>
-              Choose another folder
+              {tr("Choose another folder")}
             </Button>
             <Button variant="primary" onClick={convertInPlace} disabled={busy}>
-              Make it a workspace
+              {tr("Make it a workspace")}
             </Button>
           </div>
         </div>
@@ -195,7 +194,7 @@ function CreateWorkspace({
     setBusy(true);
     try {
       const snap = await api.openWorkspace(path, true, safeName);
-      toast("Workspace created", "ok");
+      toast(tr("Workspace created"), "ok");
       await onCreated(snap);
       onClose();
     } catch (e) {
@@ -210,7 +209,7 @@ function CreateWorkspace({
   };
 
   return (
-    <Modal open={open} onClose={onClose} title="Create a workspace" width={560}>
+    <Modal open={open} onClose={onClose} title={tr("Create a workspace")} width={560}>
       <form
         className="space-y-4 p-5 pt-3"
         onSubmit={(e) => {
@@ -219,41 +218,41 @@ function CreateWorkspace({
         }}
       >
         <div>
-          <Label hint="a new folder is created inside it">Where</Label>
+          <Label hint={tr("a new folder is created inside it")}>{tr("Where")}</Label>
           <div className="flex gap-2">
-            <input autoFocus className="field font-mono !text-xs" value={location} onChange={(e) => setLocation(e.target.value)} placeholder="Folder to create the workspace in" spellCheck={false} />
-            <Button type="button" icon={<FolderOpen size={15} />} onClick={() => browse("Where to create the workspace", setLocation)}>
-              Browse
+            <input autoFocus className="field font-mono !text-xs" value={location} onChange={(e) => setLocation(e.target.value)} placeholder={tr("Folder to create the workspace in")} spellCheck={false} />
+            <Button type="button" icon={<FolderOpen size={15} />} onClick={() => browse(tr("Where to create the workspace"), setLocation)}>
+              {tr("Browse")}
             </Button>
           </div>
-          {locOk === false && <p className="mt-1.5 text-xs text-p1">This folder does not exist.</p>}
+          {locOk === false && <p className="mt-1.5 text-xs text-p1">{tr("This folder does not exist.")}</p>}
         </div>
         <div>
-          <Label>Workspace name</Label>
+          <Label>{tr("Workspace name")}</Label>
           <input className="field" value={name} onChange={(e) => setName(e.target.value)} />
         </div>
         {path && (
           <div className="rounded-lg bg-bg px-3 py-2 text-xs">
-            <span className="text-faint">Will be created at </span>
+            <span className="text-faint">{tr("Will be created at")}{" "}</span>
             <span className="selectable font-mono text-text">{path}</span>
             {target?.is_workspace ? (
               <div className="mt-1 text-orange">
-                A workspace already exists here.{" "}
+                {tr("A workspace already exists here.")}{" "}
                 <button type="button" className="underline" onClick={() => onOpenExisting(path)}>
-                  Open it instead
+                  {tr("Open it instead")}
                 </button>
               </div>
             ) : target?.exists && !target.empty ? (
-              <div className="mt-1 text-muted">This folder already has files; they stay untouched.</div>
+              <div className="mt-1 text-muted">{tr("This folder already has files; they stay untouched.")}</div>
             ) : null}
           </div>
         )}
         <div className="flex justify-end gap-2">
           <Button type="button" variant="ghost" onClick={onClose}>
-            Cancel
+            {tr("Cancel")}
           </Button>
           <Button type="submit" variant="primary" disabled={!canCreate} icon={busy ? <Spinner /> : undefined}>
-            Create workspace
+            {tr("Create workspace")}
           </Button>
         </div>
       </form>

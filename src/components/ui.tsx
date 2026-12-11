@@ -13,6 +13,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
+import { tr, tx } from "../lib/i18n";
 
 export const spring = { type: "spring", stiffness: 520, damping: 38, mass: 0.8 } as const;
 export const softSpring = { type: "spring", stiffness: 260, damping: 30 } as const;
@@ -117,6 +118,7 @@ export function Segmented<T extends string>({
   onChange,
   size = "md",
   full,
+  wrap,
 }: {
   value: T;
   options: { value: T; label: ReactNode; icon?: ReactNode }[];
@@ -124,10 +126,12 @@ export function Segmented<T extends string>({
   size?: "sm" | "md";
   /** Stretch to the container width with equal-width options. */
   full?: boolean;
+  /** Go on to a second line when the options are wider than the place, as longer languages can be. */
+  wrap?: boolean;
 }) {
   const id = useId();
   return (
-    <div className={clsx("rounded-lg border border-line bg-panel p-0.5", full ? "flex w-full" : "inline-flex")}>
+    <div className={clsx("rounded-lg border border-line bg-panel p-0.5", full ? "flex w-full" : "inline-flex", wrap && "flex-wrap justify-self-start")}>
       {options.map((o) => (
         <button
           key={o.value}
@@ -173,10 +177,10 @@ export function useSpaceToConfirm(active: boolean, confirm: () => void) {
 }
 
 /** The "press Space" hint shown in confirmation dialogs. */
-export function SpaceHint({ action }: { action: string }) {
+export function SpaceHint({ action }: { action: "create" | "delete" }) {
   return (
     <span className="mr-auto flex items-center gap-1.5 text-xs text-faint">
-      Press <Kbd>Space</Kbd> to {action}
+      {tx(action === "delete" ? "Press {key} to delete" : "Press {key} to create", { key: <Kbd>{tr("Space")}</Kbd> })}
     </span>
   );
 }
@@ -210,7 +214,7 @@ export function Select({
   options,
   onChange,
   trigger,
-  placeholder = "Choose…",
+  placeholder = tr("Choose…"),
   align = "left",
   className,
 }: {
@@ -369,7 +373,7 @@ export function Modal({
               {title && (
                 <div className="flex items-center justify-between px-5 pt-4">
                   <h2 className="display text-md font-semibold">{title}</h2>
-                  <IconButton label="Close" onClick={onClose}>
+                  <IconButton label={tr("Close")} onClick={onClose}>
                     <X size={16} />
                   </IconButton>
                 </div>

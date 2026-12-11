@@ -87,7 +87,8 @@ jobs:
       - name: Pack
         shell: pwsh
         run: |
-          $dir = "GH Finishline Tracker v$env:VERSION"
+          # No version in the name: after an update from inside the program it would be wrong.
+          $dir = "GH Finishline Tracker"
           New-Item -ItemType Directory -Force "out/$dir" | Out-Null
           Copy-Item "src-tauri/target/release/GH Finishline Tracker.exe" "out/$dir/"
           (Get-Content packaging/README-windows.txt -Raw).Replace('{version}', $env:VERSION) | Set-Content "out/$dir/README.txt" -NoNewline
@@ -144,7 +145,7 @@ jobs:
 
       - name: Pack
         run: |
-          dir="gh-finishline-tracker-v$VERSION"
+          dir="GH Finishline Tracker"
           mkdir -p "out/$dir"
           cp "src-tauri/target/release/GH Finishline Tracker" "out/$dir/gh-finishline-tracker"
           chmod +x "out/$dir/gh-finishline-tracker"

@@ -5,6 +5,7 @@
 //! them (`notice.rs`) and remembering which were already shown (`state.rs`) happen elsewhere.
 
 use crate::finance;
+use crate::i18n::Lang;
 use crate::workspace::Record;
 use chrono::NaiveDate;
 
@@ -17,6 +18,8 @@ pub struct Options {
     pub payment_days: i64,
     /// Anonymous mode is on: say how many, never what. The screen may be shared.
     pub private: bool,
+    /// Language of the texts.
+    pub lang: Lang,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -34,15 +37,11 @@ fn date(r: &Record, field: &str) -> Option<NaiveDate> {
     NaiveDate::parse_from_str(s.get(..10).unwrap_or(s), "%Y-%m-%d").ok()
 }
 
-fn count(n: usize, one: &str) -> String {
-    format!("{n} {one}{}", if n == 1 { "" } else { "s" })
-}
-
 /// Everything worth a reminder on `today`, in the order it should be shown.
 pub fn due(records: &[Record], today: NaiveDate, opt: &Options) -> Vec<Reminder> {
     let mut out = Vec::new();
     if opt.tasks {
-        out.extend(tasks(records, today, opt.private));
+        out.extend(tasks(records, today, opt));
     }
     if opt.payments {
         out.extend(payments(records, today, opt));
@@ -51,7 +50,7 @@ pub fn due(records: &[Record], today: NaiveDate, opt: &Options) -> Vec<Reminder>
 }
 
 /// One reminder a day for all tasks together: a card for every task would bury the screen.
-fn tasks(records: &[Record], today: NaiveDate, private: bool) -> Option<Reminder> {
+fn tasks(records: &[Record], today: NaiveDate, opt: &Options) -> Option<Reminder> {
     let open: Vec<(&Record, NaiveDate)> = records
         .iter()
         .filter(|r| r.kind == "task" && !matches!(r.str("status"), Some("done" | "archived")))
@@ -65,15 +64,15 @@ fn tasks(records: &[Record], today: NaiveDate, private: bool) -> Option<Reminder
     let mut parts = Vec::new();
     match now.as_slice() {
         [] => {}
-        [only] if !private => parts.push(only.title()),
-        list => parts.push(format!("{} due today", count(list.len(), "task"))),
+        [only] if !opt.private => parts.push(only.title()),
+        list => parts.push(opt.lang.tasks_due_today(list.len())),
     }
     if late > 0 {
-        parts.push(if now.is_empty() { format!("{} overdue", count(late, "task")) } else { format!("{late} overdue") });
+        parts.push(if now.is_empty() { opt.lang.tasks_overdue(late) } else { opt.lang.also_overdue(late) });
     }
     Some(Reminder {
         key: format!("tasks:{today}"),
-        title: if now.is_empty() { "Overdue tasks".into() } else { "Due today".into() },
+        title: if now.is_empty() { opt.lang.overdue_title().into() } else { opt.lang.due_today_title().into() },
         text: parts.join(" · "),
         view: "tasks",
     })
@@ -89,13 +88,9 @@ fn payments(records: &[Record], today: NaiveDate, opt: &Options) -> Vec<Reminder
         if !(0..=opt.payment_days.max(0)).contains(&days) {
             continue;
         }
-        let title = match days {
-            0 => "Payment today".to_string(),
-            1 => "Payment tomorrow".to_string(),
-            n => format!("Payment in {n} days"),
-        };
+        let title = opt.lang.payment_title(days);
         let text = if opt.private {
-            "A subscription payment is coming up.".to_string()
+            opt.lang.payment_private().to_string()
         } else {
             let price = r.fm.get("price").map(|p| p.to_string()).unwrap_or_default();
             format!("{} — {price} {}", r.title(), r.str("currency").unwrap_or("USD").to_uppercase())
@@ -142,7 +137,7 @@ mod tests {
         NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap()
     }
 
-    const ALL: Options = Options { tasks: true, payments: true, payment_days: 2, private: false };
+    const ALL: Options = Options { tasks: true, payments: true, payment_days: 2, private: false, lang: Lang::En };
 
     #[test]
     fn tasks_come_as_one_reminder_a_day() {

@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { create } from "zustand";
 import { listen } from "@tauri-apps/api/event";
 import { applyTheme } from "./themes";
+import { applyLanguage } from "./i18n";
 import { showExternalChange } from "./agentMotion";
 import { api, errorText, type Activity, type AppInfo, type Fields, type RecordT, type Snapshot } from "./api";
 
@@ -57,6 +58,8 @@ interface State {
   closeQuickTask: () => void;
   edit: (id: string | null) => void;
   setTheme: (t: string) => void;
+  /** Switches the language of the interface at once; `App` draws everything again. */
+  setLanguage: (id: string) => void;
   setAnonymous: (p: { enabled?: boolean; project?: string; section?: string; hidden?: boolean }) => Promise<void>;
 
   /** Optimistic frontmatter update; rolls back on error. */
@@ -92,6 +95,7 @@ export const useStore = create<State>((set, get) => ({
   boot: async () => {
     const info = await api.appInfo();
     applyTheme(info.settings.theme);
+    applyLanguage(info.settings.language);
     set({ info });
     if (info.workspace_open) {
       try {
@@ -168,6 +172,13 @@ export const useStore = create<State>((set, get) => ({
     const info = get().info;
     if (info) set({ info: { ...info, settings: { ...info.settings, theme: t } } });
     api.savePreferences({ theme: t }).catch(() => undefined);
+  },
+
+  setLanguage: (id) => {
+    applyLanguage(id);
+    const info = get().info;
+    if (info) set({ info: { ...info, settings: { ...info.settings, language: id } } });
+    api.savePreferences({ language: id }).catch((e) => get().toast(errorText(e), "error"));
   },
 
   setAnonymous: async (p) => {

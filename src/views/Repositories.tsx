@@ -12,6 +12,7 @@ import { useRecords, useStore } from "../lib/store";
 import { Button, Chip, Empty, IconButton, Label, Modal, PageHeader, Select, Spinner, spring, Switch } from "../components/ui";
 import { revealFolder } from "./Projects";
 import { bump, Heatmap, type DayCounts } from "../components/Heatmap";
+import { noun, plural, tr, tx } from "../lib/i18n";
 
 export function Repositories() {
   const projects = useRecords("project");
@@ -47,22 +48,22 @@ export function Repositories() {
   return (
     <div className="relative flex h-full flex-col">
       <PageHeader
-        title="Repositories"
+        title={tr("Repositories")}
         subtitle={
           items.length
-            ? `${items.length} linked · ${shared} readable by agents. Agents can only read — never write, build or run.`
-            : "Local folders and Git repositories linked to your projects."
+            ? tr("{items} linked · {shared} readable by agents. Agents can only read — never write, build or run.", { items: items.length, shared })
+            : tr("Local folders and Git repositories linked to your projects.")
         }
         actions={
           <Button variant="primary" icon={<Plus size={15} />} onClick={() => setAdding("")}>
-            Add repository
+            {tr("Add repository")}
           </Button>
         }
       />
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-8 pb-8">
         {items.length === 0 ? (
-          <Empty icon={<GitBranch size={20} />} title="No repositories linked" action={<Button variant="primary" onClick={() => setAdding("")}>Add a repository</Button>}>
-            Paste a folder path, browse for it, or drop a folder from Explorer onto this window.
+          <Empty icon={<GitBranch size={20} />} title={tr("No repositories linked")} action={<Button variant="primary" onClick={() => setAdding("")}>{tr("Add a repository")}</Button>}>
+            {tr("Paste a folder path, browse for it, or drop a folder from Explorer onto this window.")}
           </Empty>
         ) : (
           <>
@@ -86,8 +87,8 @@ export function Repositories() {
           >
             <motion.div initial={{ scale: 0.95 }} animate={{ scale: 1 }} transition={spring} className="flex flex-col items-center gap-2 text-center">
               <FolderPlus size={28} className="text-accent" />
-              <div className="display text-lg font-semibold">Drop the folder to add it</div>
-              <div className="text-sm text-muted">Git history is shown when the folder is a Git repository.</div>
+              <div className="display text-lg font-semibold">{tr("Drop the folder to add it")}</div>
+              <div className="text-sm text-muted">{tr("Git history is shown when the folder is a Git repository.")}</div>
             </motion.div>
           </motion.div>
         )}
@@ -124,7 +125,7 @@ function CommitActivity({ paths }: { paths: string[] }) {
     };
   }, [key]);
 
-  return <Heatmap title="Commit activity" counts={counts} noun={["commit", "commits"]} color="var(--ok)" loading={loading} />;
+  return <Heatmap title={tr("Commit activity")} counts={counts} noun={{ one: "commit", none: tr("No commits") }} color="var(--ok)" loading={loading} />;
 }
 
 /** Remove a repository path from a project (all three accepted fields). */
@@ -208,14 +209,14 @@ function AddRepository({ initial, onClose }: { initial: string | null; onClose: 
     }
     if (share) await api.setRepoAccess(stored, true).catch(() => undefined);
     await refreshInfo();
-    toast(info?.is_repo ? "Repository added" : "Folder added — it has no Git history, so only file activity is shown", "ok");
+    toast(info?.is_repo ? tr("Repository added") : tr("Folder added — it has no Git history, so only file activity is shown"), "ok");
     onClose();
     if (project === "__new") go({ view: "repositories" });
     void pid;
   };
 
   return (
-    <Modal open={open} onClose={onClose} title="Add repository" width={560}>
+    <Modal open={open} onClose={onClose} title={tr("Add repository")} width={560}>
       <form
         className="space-y-4 p-5"
         onSubmit={(e) => {
@@ -224,71 +225,71 @@ function AddRepository({ initial, onClose }: { initial: string | null; onClose: 
         }}
       >
         <div>
-          <Label hint="paste, browse or drop a folder">Folder path</Label>
+          <Label hint={tr("paste, browse or drop a folder")}>{tr("Folder path")}</Label>
           <div className="flex gap-2">
             <input
               autoFocus
               className="field font-mono !text-xs"
               value={path}
               onChange={(e) => setPath(e.target.value)}
-              placeholder="Path to the project folder"
+              placeholder={tr("Path to the project folder")}
               spellCheck={false}
             />
             <Button
               type="button"
               icon={<FolderOpen size={15} />}
               onClick={async () => {
-                const d = await openDialog({ directory: true, title: "Choose a repository folder" });
+                const d = await openDialog({ directory: true, title: tr("Choose a repository folder") });
                 if (typeof d === "string") setPath(d);
               }}
             >
-              Browse
+              {tr("Browse")}
             </Button>
           </div>
           <div className="mt-2 flex h-5 items-center gap-2 text-xs">
             {!clean ? (
-              <span className="text-faint">The folder is only linked — nothing is copied or changed.</span>
+              <span className="text-faint">{tr("The folder is only linked — nothing is copied or changed.")}</span>
             ) : checking ? (
               <Spinner size={12} />
             ) : already ? (
-              <span className="text-orange">Already linked to {title(already)}.</span>
+              <span className="text-orange">{tx("Already linked to {title}.", { title: title(already) })}</span>
             ) : !info?.exists ? (
-              <span className="text-p1">Folder not found. Check the path.</span>
+              <span className="text-p1">{tr("Folder not found. Check the path.")}</span>
             ) : info.is_repo ? (
               <span className="flex items-center gap-1.5 text-ok">
-                <GitBranch size={13} /> Git repository — commits and history will be shown.
+                <GitBranch size={13} />{" "}{tr("Git repository — commits and history will be shown.")}
               </span>
             ) : (
-              <span className="text-muted">Folder without Git — it is added, but no commit data is shown.</span>
+              <span className="text-muted">{tr("Folder without Git — it is added, but no commit data is shown.")}</span>
             )}
           </div>
         </div>
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <Label>Project</Label>
+            <Label>{tr("Project")}</Label>
             <Select
               value={project}
               onChange={setProject}
-              options={[{ value: "__new", label: "New project" }, ...projects.map((p) => ({ value: p.id, label: anon.name(p) }))]}
+              options={[{ value: "__new", label: tr("New project") }, ...projects.map((p) => ({ value: p.id, label: anon.name(p) }))]}
             />
           </div>
           {project === "__new" && (
             <div>
-              <Label>Project name</Label>
-              <input className="field" value={name} placeholder={folderName || "My project"} onChange={(e) => setName(e.target.value)} />
+              <Label>{tr("Project name")}</Label>
+              <input className="field" value={name} placeholder={folderName || tr("My project")} onChange={(e) => setName(e.target.value)} />
             </div>
           )}
         </div>
         <label className="flex items-center gap-2 text-xs text-muted">
           <input type="checkbox" checked={share} onChange={(e) => setShare(e.target.checked)} className="accent-[var(--accent)]" />
-          Let agents read this folder (read-only)
+          {tr("Let agents read this folder (read-only)")}
         </label>
         <div className="flex justify-end gap-2">
           <Button type="button" variant="ghost" onClick={onClose}>
-            Cancel
+            {tr("Cancel")}
           </Button>
           <Button type="submit" variant="primary" disabled={!canSave}>
-            Add repository
+            {tr("Add repository")}
           </Button>
         </div>
       </form>
@@ -320,7 +321,7 @@ export function RepoCard({ path, projectName, projectId, onRemove, expanded }: {
     try {
       await api.renameRepository(owner.id, path, draft.trim());
       await reload();
-      toast(draft.trim() ? `Repository renamed to ${draft.trim()}` : "Custom name removed", "ok");
+      toast(draft.trim() ? tr("Repository renamed to {draft}", { draft: draft.trim() }) : tr("Custom name removed"), "ok");
     } catch (e) {
       toast(errorText(e), "error");
     }
@@ -341,7 +342,7 @@ export function RepoCard({ path, projectName, projectId, onRemove, expanded }: {
     try {
       await api.setRepoAccess(path, v);
       await refreshInfo();
-      toast(v ? "Agents can now read this repository (read-only)" : "Agents can no longer read this repository", "ok");
+      toast(v ? tr("Agents can now read this repository (read-only)") : tr("Agents can no longer read this repository"), "ok");
     } catch (e) {
       toast(errorText(e), "error");
     }
@@ -362,7 +363,7 @@ export function RepoCard({ path, projectName, projectId, onRemove, expanded }: {
                 value={draft}
                 maxLength={60}
                 placeholder={projectName}
-                aria-label="Repository name"
+                aria-label={tr("Repository name")}
                 onChange={(e) => setDraft(e.target.value)}
                 onBlur={rename}
                 onKeyDown={(e) => {
@@ -379,7 +380,7 @@ export function RepoCard({ path, projectName, projectId, onRemove, expanded }: {
             )}
             {!renaming && owner && !hide && (
               <IconButton
-                label={customName ? "Rename repository" : "Give this repository its own name"}
+                label={customName ? tr("Rename repository") : tr("Give this repository its own name")}
                 className="!size-6"
                 onClick={() => {
                   setDraft(customName);
@@ -389,29 +390,29 @@ export function RepoCard({ path, projectName, projectId, onRemove, expanded }: {
                 <Pencil size={13} />
               </IconButton>
             )}
-            {!renaming && label !== projectName && <span className="truncate text-xs text-muted">in {projectName}</span>}
+            {!renaming && label !== projectName && <span className="truncate text-xs text-muted">{tx("in {projectName}", { projectName })}</span>}
             {status?.is_repo && status.branch && <Chip color="var(--p3)">{status.branch}</Chip>}
-            {status && !status.exists && <Chip color="var(--p1)">Folder not found</Chip>}
-            {status?.exists && !status.is_repo && <Chip>Not a Git repository</Chip>}
-            {!!status?.conflicts && <Chip color="var(--p1)">{status.conflicts} conflicts</Chip>}
+            {status && !status.exists && <Chip color="var(--p1)">{tr("Folder not found")}</Chip>}
+            {status?.exists && !status.is_repo && <Chip>{tr("Not a Git repository")}</Chip>}
+            {!!status?.conflicts && <Chip color="var(--p1)">{plural(status.conflicts, "conflict")}</Chip>}
           </div>
           <div className="mt-0.5 truncate font-mono text-xs text-faint selectable" data-tip={hide ? undefined : path}>
             {path}
           </div>
           {loading ? (
             <div className="mt-3 flex items-center gap-2 text-xs text-muted">
-              <Spinner /> Reading git history…
+              <Spinner />{" "}{tr("Reading git history…")}
             </div>
           ) : status?.is_repo ? (
             <div className="mt-3 grid grid-cols-5 gap-4">
-              <Stat label="Last commit" value={last ? relDay(last) : "—"} sub={last ? shortDate(last) : ""} warn={idle != null && idle > 30} />
-              <Stat label="Last 30 days" value={`${status.commits_30d ?? 0}`} sub="commits" />
-              <Stat label="All time" value={`${status.commits_total ?? 0}`} sub={status.first_commit_date ? `since ${shortDate(status.first_commit_date)}` : "commits"} />
-              <Stat label="Uncommitted" value={`${changes}`} sub={changes === 1 ? "file" : "files"} warn={changes > 0} />
+              <Stat label={tr("Last commit")} value={last ? relDay(last) : "—"} sub={last ? shortDate(last) : ""} warn={idle != null && idle > 30} />
+              <Stat label={tr("Last 30 days")} value={`${status.commits_30d ?? 0}`} sub={noun(status.commits_30d ?? 0, "commit")} />
+              <Stat label={tr("All time")} value={`${status.commits_total ?? 0}`} sub={status.first_commit_date ? tr("since {date}", { date: shortDate(status.first_commit_date) }) : noun(status.commits_total ?? 0, "commit")} />
+              <Stat label={tr("Uncommitted")} value={`${changes}`} sub={noun(changes, "file")} warn={changes > 0} />
               <SyncStat path={path} status={status} />
             </div>
           ) : status?.exists ? (
-            <div className="mt-3 text-xs text-muted">Last file change {status.last_activity ? relDay(status.last_activity) : "unknown"}</div>
+            <div className="mt-3 text-xs text-muted">{tr("Last file change {day}", { day: status.last_activity ? relDay(status.last_activity) : tr("unknown") })}</div>
           ) : null}
           {status?.last_commit && (
             <div className="mt-3 flex items-center gap-2 truncate text-sm text-muted">
@@ -425,13 +426,13 @@ export function RepoCard({ path, projectName, projectId, onRemove, expanded }: {
           <div className="flex items-center gap-2.5">
             <span className={clsx("flex items-center gap-1.5 text-xs", shared ? "text-ok" : "text-muted")}>
               {shared ? <ShieldCheck size={14} /> : <ShieldOff size={14} />}
-              {shared ? "Agents: read-only" : "Hidden from agents"}
+              {shared ? tr("Agents: read-only") : tr("Hidden from agents")}
             </span>
-            <Switch on={shared} onChange={setShared} label="Allow agents to read" />
+            <Switch on={shared} onChange={setShared} label={tr("Allow agents to read")} />
           </div>
           <div className="flex items-center gap-0.5">
             <IconButton
-              label="Refresh"
+              label={tr("Refresh")}
               onClick={async () => {
                 setSpinning(true);
                 await refreshRepo(path);
@@ -440,17 +441,17 @@ export function RepoCard({ path, projectName, projectId, onRemove, expanded }: {
             >
               <RefreshCw size={15} className={spinning ? "animate-spin" : ""} />
             </IconButton>
-            <IconButton label="Open in editor" onClick={() => api.openInEditor(path).catch((e) => toast(errorText(e), "error"))}>
+            <IconButton label={tr("Open in editor")} onClick={() => api.openInEditor(path).catch((e) => toast(errorText(e), "error"))}>
               <Code2 size={15} />
             </IconButton>
-            <IconButton label="Open terminal" onClick={() => api.openTerminal(path).catch((e) => toast(errorText(e), "error"))}>
+            <IconButton label={tr("Open terminal")} onClick={() => api.openTerminal(path).catch((e) => toast(errorText(e), "error"))}>
               <SquareTerminal size={15} />
             </IconButton>
-            <IconButton label="Show in Explorer" onClick={() => revealFolder(path).catch((e) => toast(errorText(e), "error"))}>
+            <IconButton label={tr("Show in Explorer")} onClick={() => revealFolder(path).catch((e) => toast(errorText(e), "error"))}>
               <FolderOpen size={15} />
             </IconButton>
             {onRemove && (
-              <IconButton label="Unlink from project" onClick={onRemove}>
+              <IconButton label={tr("Unlink from project")} onClick={onRemove}>
                 <Unlink size={15} />
               </IconButton>
             )}
@@ -460,12 +461,12 @@ export function RepoCard({ path, projectName, projectId, onRemove, expanded }: {
       {status?.is_repo && (
         <div className="border-t border-line-soft">
           <button className="w-full px-5 py-2 text-left text-xs text-muted hover:text-text" onClick={() => setOpen((o) => !o)}>
-            {open ? "Hide history" : "Show recent commits and changes"}
+            {open ? tr("Hide history") : tr("Show recent commits and changes")}
           </button>
           {open && (
             <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} className={clsx("grid grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] gap-6 overflow-hidden px-5 pb-5", anonCls(hide))}>
               <div>
-                <div className="mb-2 text-xs font-medium text-muted">Recent commits</div>
+                <div className="mb-2 text-xs font-medium text-muted">{tr("Recent commits")}</div>
                 {!commits ? (
                   <Spinner />
                 ) : (
@@ -485,9 +486,9 @@ export function RepoCard({ path, projectName, projectId, onRemove, expanded }: {
                 )}
               </div>
               <div>
-                <div className="mb-2 text-xs font-medium text-muted">Uncommitted changes</div>
+                <div className="mb-2 text-xs font-medium text-muted">{tr("Uncommitted changes")}</div>
                 {changes === 0 ? (
-                  <p className="text-sm text-faint">Working tree is clean.</p>
+                  <p className="text-sm text-faint">{tr("Working tree is clean.")}</p>
                 ) : (
                   <ul className="space-y-1">
                     {status.changes!.slice(0, 40).map((c) => (
@@ -515,7 +516,7 @@ function SyncStat({ path, status }: { path: string; status: RepoStatus }) {
   const hasRemote = !!status.remote || !!status.upstream;
   const { remote, checking, error } = useRemoteCheck(path, hasRemote);
   const dirty = status.changes?.length ?? 0;
-  if (!hasRemote) return <Stat label="Sync" value="No remote" sub="local repository only" />;
+  if (!hasRemote) return <Stat label={tr("Sync")} value={tr("No remote")} sub={tr("local repository only")} />;
 
   let commits: { text: string; warn: boolean };
   if (remote) {
@@ -523,44 +524,44 @@ function SyncStat({ path, status }: { path: string; status: RepoStatus }) {
     const b = remote.behind ?? 0;
     commits =
       remote.state === "in_sync"
-        ? { text: "commits match the remote", warn: false }
+        ? { text: tr("commits match the remote"), warn: false }
         : remote.state === "ahead"
-          ? { text: `${a} commit${a === 1 ? "" : "s"} not pushed`, warn: true }
+          ? { text: plural(a, "commit not pushed", "commits not pushed"), warn: true }
           : remote.state === "behind"
-            ? { text: `${b} commit${b === 1 ? "" : "s"} to pull`, warn: true }
+            ? { text: plural(b, "commit to pull", "commits to pull"), warn: true }
             : remote.state === "diverged"
-              ? { text: `diverged: ${a} to push, ${b} to pull`, warn: true }
+              ? { text: tr("diverged: {a} to push, {b} to pull", { a, b }), warn: true }
               : remote.state === "remote_has_new_commits"
-                ? { text: "remote has new commits", warn: true }
-                : { text: "branch not on the remote", warn: true };
+                ? { text: tr("remote has new commits"), warn: true }
+                : { text: tr("branch not on the remote"), warn: true };
   } else {
     const a = status.ahead ?? 0;
     const b = status.behind ?? 0;
     commits = {
-      text: checking ? "checking the remote…" : a || b ? `↑${a} ↓${b} as of last fetch` : error ? "remote unreachable — last fetch: no difference" : "as of last fetch: no difference",
+      text: checking ? tr("checking the remote…") : a || b ? tr("↑{a} ↓{b} as of last fetch", { a, b }) : error ? tr("remote unreachable — last fetch: no difference") : tr("as of last fetch: no difference"),
       warn: !!(a || b),
     };
   }
   const value = dirty
-    ? `${dirty} uncommitted`
+    ? tr("{dirty} uncommitted", { dirty })
     : remote?.state === "in_sync"
-      ? "In sync"
+      ? tr("In sync")
       : remote
         ? remote.state === "ahead"
-          ? "Not pushed"
+          ? tr("Not pushed")
           : remote.state === "behind" || remote.state === "remote_has_new_commits"
-            ? "Behind remote"
+            ? tr("Behind remote")
             : remote.state === "diverged"
-              ? "Diverged"
-              : "Not on remote"
+              ? tr("Diverged")
+              : tr("Not on remote")
         : checking
-          ? "Checking…"
-          : "Unknown";
+          ? tr("Checking…")
+          : tr("Unknown");
   return (
     <div className="min-w-0" data-tip={error ?? (remote ? `${remote.remote}/${remote.branch}` : "")}>
-      <div className="text-xs text-faint">Sync with {remote ? `${remote.remote}/${remote.branch}` : status.upstream ?? "remote"}</div>
+      <div className="text-xs text-faint">{tr("Sync with {remote}", { remote: remote ? `${remote.remote}/${remote.branch}` : status.upstream ?? "remote" })}</div>
       <div className={clsx("tabular text-md font-semibold", (dirty || commits.warn) && "text-orange", !dirty && remote?.state === "in_sync" && "text-ok")}>{value}</div>
-      <div className={clsx("truncate text-2xs", commits.warn ? "text-orange" : "text-faint")}>{checking && remote ? "re-checking…" : commits.text}</div>
+      <div className={clsx("truncate text-2xs", commits.warn ? "text-orange" : "text-faint")}>{checking && remote ? tr("re-checking…") : commits.text}</div>
     </div>
   );
 }

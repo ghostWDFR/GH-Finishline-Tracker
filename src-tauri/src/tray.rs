@@ -1,6 +1,7 @@
 //! The system tray icon. It exists only while "Keep running in the tray" is on in Settings:
 //! closing the window then hides it, and the icon brings it back.
 
+use crate::i18n::Lang;
 use tauri::menu::MenuBuilder;
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager};
@@ -43,7 +44,8 @@ pub fn apply(app: &AppHandle, on: bool) -> Result<(), String> {
 }
 
 fn build(app: &AppHandle) -> tauri::Result<()> {
-    let menu = MenuBuilder::new(app).text("open", "Open GH Finishline Tracker").text("new-task", "New task").separator().text("quit", "Quit").build()?;
+    let lang = app.try_state::<std::sync::Arc<crate::state::AppState>>().map(|s| Lang::of(&s.settings.read().language)).unwrap_or(Lang::En);
+    let menu = MenuBuilder::new(app).text("open", lang.tray_open()).text("new-task", lang.tray_new_task()).separator().text("quit", lang.tray_quit()).build()?;
     let mut tray = TrayIconBuilder::with_id(ID)
         .tooltip("GH Finishline Tracker")
         .menu(&menu)

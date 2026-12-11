@@ -4,22 +4,23 @@ import { AlertCircle, Eye, PenLine, ScrollText } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, errorText, type LogDay, type LogEntry } from "../lib/api";
 import { anonCls, useAnon } from "../lib/anon";
-import { LOCALE, plural, today } from "../lib/meta";
+import { today } from "../lib/meta";
 import { useStore } from "../lib/store";
 import { Button, Chip, Drawer, Panel, Segmented, Select, Spinner } from "./ui";
+import { LOCALE, lazy, plural, tr, tx } from "../lib/i18n";
 
 /** "Today", "Yesterday" or "Mon, Dec 7". */
 function dayLabel(date: string) {
   const t = today();
   const y = new Date(Date.now() - 86_400_000);
   const yesterday = `${y.getFullYear()}-${String(y.getMonth() + 1).padStart(2, "0")}-${String(y.getDate()).padStart(2, "0")}`;
-  if (date === t) return "Today";
-  if (date === yesterday) return "Yesterday";
+  if (date === t) return tr("Today");
+  if (date === yesterday) return tr("Yesterday");
   const d = new Date(`${date}T00:00:00`);
   return d.toLocaleDateString(LOCALE, { weekday: "short", month: "short", day: "numeric", year: date.slice(0, 4) === t.slice(0, 4) ? undefined : "numeric" });
 }
 
-const transportLabel: Record<string, string> = { http: "HTTP", stdio: "STDIO", cli: "Command line" };
+const transportLabel: Record<string, string> = lazy({ http: "HTTP", stdio: "STDIO", cli: "Command line" });
 
 /** The days of the workspace's agent log; refreshed when an agent calls a tool. */
 function useLogDays() {
@@ -42,13 +43,13 @@ export function AgentLogsPanel() {
       <Panel
         title={
           <span className="flex items-center gap-2">
-            <ScrollText size={14} className="text-muted" /> Agent logs
+            <ScrollText size={14} className="text-muted" />{" "}{tr("Agent logs")}
           </span>
         }
         action={
           days && days.length > 0 ? (
             <Button size="sm" variant="ghost" onClick={() => setOpen(days[0].date)}>
-              Open logs
+              {tr("Open logs")}
             </Button>
           ) : undefined
         }
@@ -59,7 +60,7 @@ export function AgentLogsPanel() {
               <Spinner />
             </div>
           ) : recent.length === 0 ? (
-            <p className="px-3 pb-3 text-sm text-faint">Every tool call of an agent is written to the workspace, one file per day in Logs/Agents. The days appear here.</p>
+            <p className="px-3 pb-3 text-sm text-faint">{tr("Every tool call of an agent is written to the workspace, one file per day in Logs/Agents. The days appear here.")}</p>
           ) : (
             <ul>
               {recent.map((d) => (
@@ -122,7 +123,7 @@ function LogDrawer({ date, days, onDate, onClose, onLoaded }: { date: string | n
     <Drawer open={!!date} onClose={onClose} width={680}>
       <div className="flex items-center gap-3 border-b border-line-soft px-5 py-4">
         <ScrollText size={16} className="text-muted" />
-        <h2 className="display text-md font-semibold">Agent log</h2>
+        <h2 className="display text-md font-semibold">{tr("Agent log")}</h2>
         <span className="ml-auto text-xs text-faint">Logs/Agents/{date}.jsonl</span>
       </div>
       <div className="flex flex-wrap items-center gap-2 px-5 py-3">
@@ -136,14 +137,14 @@ function LogDrawer({ date, days, onDate, onClose, onLoaded }: { date: string | n
           value={agent}
           onChange={setAgent}
           className="!h-8 !w-40"
-          options={[{ value: "all", label: "All agents" }, ...agents.map((a) => ({ value: a, label: a }))]}
+          options={[{ value: "all", label: tr("All agents") }, ...agents.map((a) => ({ value: a, label: a }))]}
         />
         <Segmented
           value={show}
           onChange={setShow}
           options={[
-            { value: "all", label: "All calls" },
-            { value: "changes", label: "Changes only" },
+            { value: "all", label: tr("All calls") },
+            { value: "changes", label: tr("Changes only") },
           ]}
         />
         <span className="ml-auto text-xs tabular text-faint">{plural(shown.length, "call")}</span>
@@ -154,9 +155,9 @@ function LogDrawer({ date, days, onDate, onClose, onLoaded }: { date: string | n
             <Spinner />
           </div>
         ) : error ? (
-          <p className="px-3 py-4 text-sm text-p1">The log could not be read: {error}</p>
+          <p className="px-3 py-4 text-sm text-p1">{tx("The log could not be read: {error}", { error })}</p>
         ) : shown.length === 0 ? (
-          <p className="px-3 py-4 text-sm text-faint">{entries.length === 0 ? "Nothing was logged on this day." : "No calls match the filter."}</p>
+          <p className="px-3 py-4 text-sm text-faint">{entries.length === 0 ? tr("Nothing was logged on this day.") : tr("No calls match the filter.")}</p>
         ) : (
           <ul className="space-y-0.5">
             <AnimatePresence initial={false}>
@@ -190,7 +191,7 @@ function LogLine({ e }: { e: LogEntry }) {
         <div className="flex items-center gap-2">
           <span className={clsx("font-mono text-xs", e.ok ? "text-text" : "text-p1")}>{e.tool}</span>
           <Chip>{e.agent}</Chip>
-          <span className="text-2xs text-faint" data-tip={e.client ? `Client: ${e.client}` : undefined}>
+          <span className="text-2xs text-faint" data-tip={e.client ? tr("Client: {client}", { client: e.client }) : undefined}>
             {transportLabel[e.transport] ?? e.transport}
           </span>
           <span className="ml-auto text-2xs tabular text-faint">{e.time.slice(11, 19)}</span>

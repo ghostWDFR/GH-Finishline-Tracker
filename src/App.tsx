@@ -26,6 +26,9 @@ export default function App() {
   const snap = useStore((s) => s.snap);
   const route = useStore((s) => s.route);
   const boot = useStore((s) => s.boot);
+  // Read only to draw the whole window again when the language changes: texts are looked up while
+  // a component renders (`tr`). Typed text and open dialogs stay as they are.
+  useStore((s) => s.info?.settings.language);
 
   useEffect(() => {
     boot().catch((e) => console.error(e));

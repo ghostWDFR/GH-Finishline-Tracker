@@ -8,6 +8,7 @@ pub mod finance;
 pub mod frontmatter;
 pub mod fsutil;
 pub mod git;
+pub mod i18n;
 pub mod importer;
 pub mod mcp;
 pub mod notice;

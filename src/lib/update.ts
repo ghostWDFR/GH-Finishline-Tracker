@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, errorText, type UpdateInfo } from "./api";
 import { useStore } from "./store";
+import { tr } from "./i18n";
 
 /** idle → checking → available → downloading → ready (waiting for a restart). */
 export type UpdatePhase = "idle" | "checking" | "available" | "downloading" | "ready";
@@ -36,10 +37,10 @@ export const useUpdate = create<UpdateState>((set, get) => ({
       const release = await api.checkUpdate();
       if (release.available) {
         set({ phase: "available", release });
-        toast(`Version ${release.latest} is available. You have ${release.current}.`, "info");
+        toast(tr("Version {latest} is available. You have {current}.", { latest: release.latest, current: release.current }), "info");
       } else {
         set({ phase: "idle", release });
-        toast(`You have the latest version, ${release.current}.`, "ok");
+        toast(tr("You have the latest version, {current}.", { current: release.current }), "ok");
       }
     } catch (e) {
       set({ phase: "idle" });
@@ -51,7 +52,7 @@ export const useUpdate = create<UpdateState>((set, get) => ({
     const { phase, release } = get();
     if (phase !== "available" || !release) return;
     if (!release.asset) {
-      toast(`Version ${release.latest} has no ready build for this system. The release page opens in your browser.`, "info");
+      toast(tr("Version {latest} has no ready build for this system. The release page opens in your browser.", { latest: release.latest }), "info");
       openUrl(release.page_url).catch(() => undefined);
       return;
     }

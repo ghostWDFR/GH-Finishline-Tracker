@@ -9,13 +9,14 @@ import { useRecords, useStore } from "../lib/store";
 import { Markdown } from "../components/Markdown";
 import { Button, Empty, IconButton, Label, Modal, PageHeader, Select, Spinner } from "../components/ui";
 import { BodyEditor } from "./Projects";
+import { tr } from "../lib/i18n";
 
 type Sel = { kind: "ws"; id: string } | { kind: "repo"; repo: string; rel: string } | null;
 
 export function Docs({ initialId }: { initialId?: string }) {
   return (
     <div className="flex h-full flex-col">
-      <PageHeader title="Documentation" subtitle="Workspace notes and docs, plus Markdown files in your linked repositories (read-only)." />
+      <PageHeader title={tr("Documentation")} subtitle={tr("Workspace notes and docs, plus Markdown files in your linked repositories (read-only).")} />
       <div className="min-h-0 flex-1 px-8 pb-6">
         <DocList initialId={initialId} tall />
       </div>
@@ -64,20 +65,20 @@ export function DocList({ projectId, initialId, tall }: { projectId?: string; in
         <div className="space-y-2 border-b border-line-soft p-3">
           <div className="relative">
             <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-faint" />
-            <input className="field !pl-8" placeholder="Filter documents" value={q} onChange={(e) => setQ(e.target.value)} />
+            <input className="field !pl-8" placeholder={tr("Filter documents")} value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
           <div className="flex gap-2">
             {!projectId && (
-              <Select value={project} onChange={setProject} className="flex-1" options={[{ value: "all", label: "All projects" }, ...projects.map((p) => ({ value: p.id, label: anon.name(p) }))]} />
+              <Select value={project} onChange={setProject} className="flex-1" options={[{ value: "all", label: tr("All projects") }, ...projects.map((p) => ({ value: p.id, label: anon.name(p) }))]} />
             )}
             <Button icon={<Plus size={14} />} onClick={() => setCreating(true)}>
-              New
+              {tr("New")}
             </Button>
           </div>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto p-2">
-          <div className="px-2 pb-1 pt-1 text-xs font-medium text-faint">Workspace</div>
-          {docs.length === 0 && <p className="px-2 py-1 text-xs text-faint">No workspace docs yet.</p>}
+          <div className="px-2 pb-1 pt-1 text-xs font-medium text-faint">{tr("Workspace")}</div>
+          {docs.length === 0 && <p className="px-2 py-1 text-xs text-faint">{tr("No workspace docs yet.")}</p>}
           {docs.map((d) => (
             <button
               key={d.id}
@@ -92,7 +93,7 @@ export function DocList({ projectId, initialId, tall }: { projectId?: string; in
           {repos.map(({ p, r }) => (
             <div key={p.id + r} className={clsx("mt-3", anon.cls(p.id))}>
               <div className="flex items-center gap-1.5 px-2 pb-1 text-xs font-medium text-faint">
-                <FolderGit2 size={12} /> {repoLabel(p, r)} <span className="font-normal">· read-only</span>
+                <FolderGit2 size={12} /> {repoLabel(p, r)} <span className="font-normal">{tr("· read-only")}</span>
               </div>
               {!repoDocs[r] ? (
                 <div className="px-2 py-1">
@@ -131,8 +132,8 @@ export function DocList({ projectId, initialId, tall }: { projectId?: string; in
             )}
             key={sel ? JSON.stringify(sel) : "none"} initial={{ opacity: 0, x: 8 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}>
             {!sel ? (
-              <Empty icon={<BookOpen size={20} />} title="Pick a document">
-                Repository docs are shown read-only. Workspace docs can be edited here or in any text editor.
+              <Empty icon={<BookOpen size={20} />} title={tr("Pick a document")}>
+                {tr("Repository docs are shown read-only. Workspace docs can be edited here or in any text editor.")}
               </Empty>
             ) : sel.kind === "ws" ? (
               <WsDoc id={sel.id} records={records} />
@@ -149,7 +150,7 @@ export function DocList({ projectId, initialId, tall }: { projectId?: string; in
 
 function WsDoc({ id, records }: { id: string; records: RecordT[] }) {
   const d = records.find((r) => r.id === id);
-  if (!d) return <Empty title="Document not found" />;
+  if (!d) return <Empty title={tr("Document not found")} />;
   return (
     <div>
       <div className="mb-3 flex items-baseline justify-between gap-4">
@@ -176,8 +177,8 @@ function RepoDoc({ repo, rel }: { repo: string; rel: string }) {
     <div className="rounded-2xl border border-line bg-surface p-6">
       <div className="mb-4 flex items-center gap-3 border-b border-line-soft pb-3">
         <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted selectable">{rel}</span>
-        <span className={clsx("text-xs", shared ? "text-ok" : "text-faint")}>{shared ? "Agents can read this" : "Hidden from agents"}</span>
-        <IconButton label="Open in editor" onClick={() => api.openInEditor(`${repo}/${rel}`).catch((e) => toast(errorText(e), "error"))}>
+        <span className={clsx("text-xs", shared ? "text-ok" : "text-faint")}>{shared ? tr("Agents can read this") : tr("Hidden from agents")}</span>
+        <IconButton label={tr("Open in editor")} onClick={() => api.openInEditor(`${repo}/${rel}`).catch((e) => toast(errorText(e), "error"))}>
           <ExternalLink size={15} />
         </IconButton>
       </div>
@@ -199,7 +200,7 @@ function NewDoc({ open, onClose, project, onCreated }: { open: boolean; onClose:
     }
   }, [open, project]);
   return (
-    <Modal open={open} onClose={onClose} title="New document" width={460}>
+    <Modal open={open} onClose={onClose} title={tr("New document")} width={460}>
       <form
         className="space-y-4 p-5"
         onSubmit={async (e) => {
@@ -212,19 +213,19 @@ function NewDoc({ open, onClose, project, onCreated }: { open: boolean; onClose:
         }}
       >
         <div>
-          <Label>Title</Label>
-          <input autoFocus className="field" value={t} onChange={(e) => setT(e.target.value)} placeholder="Document title" />
+          <Label>{tr("Title")}</Label>
+          <input autoFocus className="field" value={t} onChange={(e) => setT(e.target.value)} placeholder={tr("Document title")} />
         </div>
         <div>
-          <Label hint={p ? "Saved in the project's Documentation folder" : "Saved in Notes/"}>Project</Label>
-          <Select value={p} onChange={setP} options={[{ value: "", label: "No project (note)" }, ...projects.map((x) => ({ value: x.id, label: anon.name(x) }))]} />
+          <Label hint={p ? tr("Saved in the project's Documentation folder") : tr("Saved in Notes/")}>{tr("Project")}</Label>
+          <Select value={p} onChange={setP} options={[{ value: "", label: tr("No project (note)") }, ...projects.map((x) => ({ value: x.id, label: anon.name(x) }))]} />
         </div>
         <div className="flex justify-end gap-2">
           <Button type="button" variant="ghost" onClick={onClose}>
-            Cancel
+            {tr("Cancel")}
           </Button>
           <Button type="submit" variant="primary" disabled={!t.trim()}>
-            Create document
+            {tr("Create document")}
           </Button>
         </div>
       </form>

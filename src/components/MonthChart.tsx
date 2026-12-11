@@ -2,10 +2,11 @@ import clsx from "clsx";
 import { BarChart3, LineChart } from "lucide-react";
 import { useState } from "react";
 import { api } from "../lib/api";
-import { LOCALE, money } from "../lib/meta";
+import { money } from "../lib/meta";
 import { useStore } from "../lib/store";
 import { DatePicker } from "./DatePicker";
 import { Label, Segmented } from "./ui";
+import { LOCALE, capital, tr } from "../lib/i18n";
 
 // ------------------------------------------------------------------ months
 
@@ -13,7 +14,7 @@ import { Label, Segmented } from "./ui";
 export const ym = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 /** "Mar" or "March 2026" for a `YYYY-MM` value. */
 export const monthName = (m: string, long = false) =>
-  new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)) - 1, 1).toLocaleDateString(LOCALE, long ? { month: "long", year: "numeric" } : { month: "short" });
+  capital(new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)) - 1, 1).toLocaleDateString(LOCALE, long ? { month: "long", year: "numeric" } : { month: "short" }));
 /** Last day of a `YYYY-MM` month as `YYYY-MM-DD`. */
 export const lastDay = (m: string) => `${m}-${String(new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0).getDate()).padStart(2, "0")}`;
 
@@ -60,10 +61,10 @@ export function PeriodPresets({ period }: { period: Period }) {
       value={period.preset}
       onChange={period.choose}
       options={[
-        { value: "12m", label: "Last 12 months" },
-        { value: "year", label: "This year" },
-        { value: "all", label: "All time" },
-        { value: "custom", label: "Custom" },
+        { value: "12m", label: tr("Last 12 months") },
+        { value: "year", label: tr("This year") },
+        { value: "all", label: tr("All time") },
+        { value: "custom", label: tr("Custom") },
       ]}
     />
   );
@@ -73,11 +74,11 @@ export function PeriodFields({ period }: { period: Period }) {
   return (
     <>
       <div>
-        <Label>From</Label>
+        <Label>{tr("From")}</Label>
         <DatePicker mode="month" className="!w-44" value={period.from} max={period.to} onChange={period.setFrom} />
       </div>
       <div>
-        <Label>To</Label>
+        <Label>{tr("To")}</Label>
         <DatePicker mode="month" className="!w-44" value={period.to} min={period.from} onChange={period.setTo} />
       </div>
     </>
@@ -107,8 +108,8 @@ export function ChartToggle({ value, onChange }: { value: ChartStyle; onChange: 
       value={value}
       onChange={onChange}
       options={[
-        { value: "bars", label: <span className="sr-only">Bars</span>, icon: <BarChart3 size={14} aria-label="Bars" /> },
-        { value: "line", label: <span className="sr-only">Line</span>, icon: <LineChart size={14} aria-label="Line" /> },
+        { value: "bars", label: <span className="sr-only">{tr("Bars")}</span>, icon: <BarChart3 size={14} aria-label={tr("Bars")} /> },
+        { value: "line", label: <span className="sr-only">{tr("Line")}</span>, icon: <LineChart size={14} aria-label={tr("Line")} /> },
       ]}
     />
   );
@@ -123,7 +124,7 @@ export type MonthPoint = { month: string; amount: number; planned?: number };
 export function MonthChart({ months, cur, chart, color = "var(--accent)" }: { months: MonthPoint[]; cur: string; chart: ChartStyle; color?: string }) {
   if (months.length === 0) return null;
   const max = Math.max(1, ...months.map((m) => m.amount + (m.planned ?? 0)));
-  const tip = (m: MonthPoint) => `${monthName(m.month, true)}: ${money(m.amount, cur)}${m.planned ? ` + ${money(m.planned, cur)} to come` : ""}`;
+  const tip = (m: MonthPoint) => `${monthName(m.month, true)}: ${money(m.amount, cur)}${m.planned ? ` + ${tr("{money} to come", { money: money(m.planned, cur) })}` : ""}`;
   const minWidth = months.length * 22;
   return (
     <div className="overflow-x-auto">

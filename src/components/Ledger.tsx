@@ -4,11 +4,12 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { anonCls, useAnon, type MoneySection } from "../lib/anon";
 import { AnonSection } from "./AnonSection";
 import { api, errorText, type IncomeSummary, type RecordT } from "../lib/api";
-import { money, num, plural, shortDate, str, title, today } from "../lib/meta";
+import { money, num, shortDate, str, title, today } from "../lib/meta";
 import { useRecords, useStore } from "../lib/store";
 import { DatePicker } from "./DatePicker";
 import { ChartToggle, MonthChart, monthName, PeriodFields, PeriodPresets, useChartStyle, usePeriod } from "./MonthChart";
 import { Button, Empty, Label, Modal, PageHeader, Panel, Select, SpaceHint, useSpaceToConfirm } from "./ui";
+import { plural, tr, tx, type PluralKey } from "../lib/i18n";
 
 /**
  * What differs between the two money pages: Income (money received) and Expenses (one-off
@@ -27,7 +28,10 @@ export interface LedgerKind {
   color: string;
   palette: string[];
   /** Suggestions only — the category is free text. */
-  categories: string[];
+  categories: () => string[];
+  amountExample: string;
+  /** The noun of "3 of 12 months with income". */
+  monthWith: PluralKey;
   text: {
     title: string;
     subtitle: string;
@@ -35,7 +39,6 @@ export interface LedgerKind {
     emptyTitle: string;
     emptyBody: string;
     panel: string;
-    monthsWith: string;
     total: string;
     nothing: string;
     undated: string;
@@ -48,7 +51,6 @@ export interface LedgerKind {
     project: string;
     saved: string;
     deleted: string;
-    amountExample: string;
   };
 }
 
@@ -71,7 +73,7 @@ export function Ledger({ of: k }: { of: LedgerKind }) {
 
   useEffect(() => {
     if (!range) {
-      setError("The first month is later than the last one. Swap them.");
+      setError(tr("The first month is later than the last one. Swap them."));
       return;
     }
     let alive = true;
@@ -128,7 +130,7 @@ export function Ledger({ of: k }: { of: LedgerKind }) {
       />
       <div className="min-h-0 flex-1 overflow-y-auto px-8 pb-8">
         {entries.length === 0 ? (
-          <Empty icon={k.icon(20)} title={t.emptyTitle} action={<Button variant="primary" onClick={() => setEditing("new")}>Add your first entry</Button>}>
+          <Empty icon={k.icon(20)} title={t.emptyTitle} action={<Button variant="primary" onClick={() => setEditing("new")}>{tr("Add your first entry")}</Button>}>
             {t.emptyBody}
           </Empty>
         ) : (
@@ -147,10 +149,10 @@ export function Ledger({ of: k }: { of: LedgerKind }) {
                   <PeriodFields period={period} />
                   <div className={clsx("ml-auto flex gap-8 text-right", blur)}>
                     <div>
-                      <div className="text-xs text-muted">Average per month</div>
+                      <div className="text-xs text-muted">{tr("Average per month")}</div>
                       <div className="display text-xl font-semibold tabular text-muted">{main && months.length ? money(Math.round((main.amount / months.length) * 100) / 100, cur) : "—"}</div>
                       <div className="text-xs text-faint tabular">
-                        {monthsWithMoney} of {plural(months.length, "month")} {t.monthsWith}
+                        {tr("{n} of {count}", { n: monthsWithMoney, count: plural(months.length, k.monthWith, k.monthWith.replace("month", "months")) })}
                       </div>
                     </div>
                     <div>
@@ -163,7 +165,7 @@ export function Ledger({ of: k }: { of: LedgerKind }) {
                 {error && <p className="text-sm text-p1">{error}</p>}
                 {data && !data.total && data.by_currency.length > 1 && (
                   <p className={clsx("text-xs text-orange", blur)}>
-                    {data.by_currency.map((c) => money(c.amount, c.currency)).join(" + ")} — add an exchange rate for {data.missing_rates.join(", ")} (Subscriptions → Exchange rates) to see one total. The chart shows {cur} only.
+                    {tr("{sums} — add an exchange rate for {rates} (Subscriptions → Exchange rates) to see one total. The chart shows {currency} only.", { sums: data.by_currency.map((c) => money(c.amount, c.currency)).join(" + "), rates: data.missing_rates.join(", "), currency: cur })}
                   </p>
                 )}
                 <div className={blur}>
@@ -171,7 +173,7 @@ export function Ledger({ of: k }: { of: LedgerKind }) {
                 </div>
                 {data && data.by_category.length > 1 && (
                   <div className={blur}>
-                    <div className="mb-2 text-xs font-medium text-muted">By category</div>
+                    <div className="mb-2 text-xs font-medium text-muted">{tr("By category")}</div>
                     <div className="space-y-2">
                       {[...data.by_category]
                         .map((c) => ({ ...c, size: c.total?.amount ?? c.amounts.reduce((a, b) => a + b.amount, 0) }))
@@ -191,17 +193,17 @@ export function Ledger({ of: k }: { of: LedgerKind }) {
                   </div>
                 )}
                 {data && data.undated.length > 0 && (
-                  <p className="text-xs text-orange">Not counted — no date: {data.undated.map((u) => u.title).join(", ")}. {t.undated}</p>
+                  <p className="text-xs text-orange">{tr("Not counted — no date: {titles}.", { titles: data.undated.map((u) => u.title).join(", ") })} {t.undated}</p>
                 )}
               </div>
             </Panel>
 
-            <Panel title="Entries" action={<span className="text-xs tabular text-faint">{plural(shown.length, "entry", "entries")} in this period</span>}>
+            <Panel title={tr("Entries")} action={<span className="text-xs tabular text-faint">{tx("{count} in this period", { count: plural(shown.length, "entry", "entries") })}</span>}>
               <div className="px-2 pb-2">
                 {shown.length === 0 && <p className="px-3 py-4 text-sm text-muted">{t.nothing}</p>}
                 {groups.map((g) => (
                   <div key={g.month || "undated"}>
-                    <div className="px-3 pt-3 pb-1 text-xs font-medium text-faint">{g.month ? monthName(g.month, true) : "No date"}</div>
+                    <div className="px-3 pt-3 pb-1 text-xs font-medium text-faint">{g.month ? monthName(g.month, true) : tr("No date")}</div>
                     {g.rows.map((r) => (
                       <button
                         key={r.id}
@@ -278,7 +280,7 @@ function EntryEditor({ of: k, rec, onClose }: { of: LedgerKind; rec: RecordT | "
     if (isNew) {
       const created = await createRecord(k.kind, fields());
       if (!created) return;
-      toast(`Added ${title(created)}`, "ok");
+      toast(tr("Added {title}", { title: title(created) }), "ok");
     } else if (r) {
       if (!(await patch(r.id, fields()))) return;
       toast(t.saved, "ok");
@@ -291,7 +293,7 @@ function EntryEditor({ of: k, rec, onClose }: { of: LedgerKind; rec: RecordT | "
     if (!valid) return;
     const created = await createRecord(k.kind, { ...fields(), [k.dateKey]: today() });
     if (!created) return;
-    toast(`Added ${title(created)} for ${shortDate(today())}`, "ok");
+    toast(tr("Added {title} for {date}", { title: title(created), date: shortDate(today()) }), "ok");
     onClose();
   };
 
@@ -311,7 +313,7 @@ function EntryEditor({ of: k, rec, onClose }: { of: LedgerKind; rec: RecordT | "
 
   return (
     <>
-      <Modal open={!!rec} onClose={onClose} title={isNew ? t.add : `Edit ${f.title ?? ""}`} width={560}>
+      <Modal open={!!rec} onClose={onClose} title={isNew ? t.add : tr("Edit {title}", { title: f.title ?? "" })} width={560}>
         <form
           className="space-y-4 p-5"
           onSubmit={(e) => {
@@ -325,17 +327,17 @@ function EntryEditor({ of: k, rec, onClose }: { of: LedgerKind; rec: RecordT | "
               <input autoFocus className="field" value={f.title ?? ""} onChange={(e) => set("title")(e.target.value)} placeholder={t.whatExample} />
             </div>
             <div>
-              <Label hint="optional">{t.party}</Label>
+              <Label hint={tr("optional")}>{t.party}</Label>
               <input className="field" value={f.party ?? ""} onChange={(e) => set("party")(e.target.value)} placeholder={t.partyExample} />
             </div>
           </div>
           <div className="grid grid-cols-[1fr_100px_1fr] gap-3">
             <div>
-              <Label>Amount</Label>
-              <input className="field tabular" inputMode="decimal" value={f.amount ?? ""} onChange={(e) => set("amount")(e.target.value.replace(",", "."))} placeholder={t.amountExample} />
+              <Label>{tr("Amount")}</Label>
+              <input className="field tabular" inputMode="decimal" value={f.amount ?? ""} onChange={(e) => set("amount")(e.target.value.replace(",", "."))} placeholder={k.amountExample} />
             </div>
             <div>
-              <Label>Currency</Label>
+              <Label>{tr("Currency")}</Label>
               <input className="field uppercase" maxLength={3} value={f.currency ?? ""} onChange={(e) => set("currency")(e.target.value)} />
             </div>
             <div>
@@ -345,53 +347,53 @@ function EntryEditor({ of: k, rec, onClose }: { of: LedgerKind; rec: RecordT | "
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <Label hint="optional">Category</Label>
+              <Label hint={tr("optional")}>{tr("Category")}</Label>
               <input className="field" list={`${k.kind}-categories`} value={f.category ?? ""} onChange={(e) => set("category")(e.target.value)} placeholder={t.categoryExample} />
               <datalist id={`${k.kind}-categories`}>
-                {k.categories.map((c) => (
+                {k.categories().map((c) => (
                   <option key={c} value={c} />
                 ))}
               </datalist>
             </div>
             <div>
-              <Label hint="optional">{t.project}</Label>
-              <Select value={f.project ?? ""} onChange={set("project")} options={[{ value: "", label: "Not tied to a project" }, ...projects.map((p) => ({ value: p.id, label: anonName(p) }))]} />
+              <Label hint={tr("optional")}>{t.project}</Label>
+              <Select value={f.project ?? ""} onChange={set("project")} options={[{ value: "", label: tr("Not tied to a project") }, ...projects.map((p) => ({ value: p.id, label: anonName(p) }))]} />
             </div>
           </div>
-          {f.amount !== "" && !(Number.isFinite(amount) && amount >= 0) && <p className="text-xs text-p1">The amount must be a number, 0 or more.</p>}
+          {f.amount !== "" && !(Number.isFinite(amount) && amount >= 0) && <p className="text-xs text-p1">{tr("The amount must be a number, 0 or more.")}</p>}
           <div className="flex items-center gap-2 pt-1">
             {r && (
               <>
                 <Button type="button" variant="danger" icon={<Trash2 size={14} />} onClick={() => setConfirmDelete(true)}>
-                  Delete
+                  {tr("Delete")}
                 </Button>
-                <Button type="button" variant="ghost" icon={<CopyPlus size={14} />} disabled={!valid} data-tip="Create the same entry dated today" onClick={addAgain}>
-                  Add again today
+                <Button type="button" variant="ghost" icon={<CopyPlus size={14} />} disabled={!valid} data-tip={tr("Create the same entry dated today")} onClick={addAgain}>
+                  {tr("Add again today")}
                 </Button>
               </>
             )}
             <div className="ml-auto flex gap-2">
               <Button type="button" variant="ghost" onClick={onClose}>
-                Cancel
+                {tr("Cancel")}
               </Button>
               <Button type="submit" variant="primary" disabled={!valid}>
-                {isNew ? t.add : "Save changes"}
+                {isNew ? t.add : tr("Save changes")}
               </Button>
             </div>
           </div>
         </form>
       </Modal>
-      <Modal open={confirmDelete} onClose={() => setConfirmDelete(false)} title="Delete this entry?" width={420}>
+      <Modal open={confirmDelete} onClose={() => setConfirmDelete(false)} title={tr("Delete this entry?")} width={420}>
         <p className="px-5 pt-2 text-sm text-muted">
-          <span className="text-text">{f.title}</span> moves to <span className="font-mono text-text">Archive/Deleted/</span>, so you can restore it from there.
+          {tx("{title} moves to {folder}, so you can restore it from there.", { title: <span className="text-text">{f.title}</span>, folder: <span className="font-mono text-text">Archive/Deleted/</span> })}
         </p>
         <div className="flex items-center justify-end gap-2 p-5">
           <SpaceHint action="delete" />
           <Button variant="ghost" onClick={() => setConfirmDelete(false)}>
-            Keep entry
+            {tr("Keep entry")}
           </Button>
           <Button variant="danger" onClick={remove}>
-            Delete entry
+            {tr("Delete entry")}
           </Button>
         </div>
       </Modal>

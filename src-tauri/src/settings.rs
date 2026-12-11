@@ -31,6 +31,8 @@ pub struct Settings {
     pub mcp_token: String,
     /// UI theme preset id, e.g. "dark", "light", "midnight" (the list is in `src/lib/themes.ts`).
     pub theme: String,
+    /// Language of the interface: one of `i18n::LANGUAGES`.
+    pub language: String,
     /// Command used to open a repository in an editor, e.g. "code".
     pub editor_command: String,
     /// Repository folders the owner allowed agents to READ through MCP. Kept here (outside the
@@ -82,6 +84,7 @@ impl Default for Settings {
             mcp_enabled: false,
             mcp_token: String::new(),
             theme: "dark".into(),
+            language: "en".into(),
             editor_command: "code".into(),
             approved_repos: Vec::new(),
             anonymous_mode: false,
@@ -286,6 +289,7 @@ mod tests {
     fn old_settings_without_tasks_view_load() {
         let s: Settings = serde_json::from_str(r#"{"theme":"light"}"#).unwrap();
         assert_eq!(s.tasks_view, "board");
+        assert_eq!(s.language, "en");
         assert!(!s.sidebar_collapsed);
         assert!(s.hidden_columns.is_empty());
     }

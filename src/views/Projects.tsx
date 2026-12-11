@@ -8,6 +8,8 @@ import { api, errorText, type RecordT } from "../lib/api";
 import {
   COMPLEXITIES,
   complexityColor,
+  complexityLabel,
+  stageLabel,
   EFFORTS,
   effortLabel,
   isOpenTask,
@@ -32,6 +34,7 @@ import { Tasks } from "./Tasks";
 import { RepoCard } from "./Repositories";
 import { DocList } from "./Docs";
 import { ReportList } from "./Reports";
+import { plural, tr } from "../lib/i18n";
 
 // ------------------------------------------------------------------ list
 
@@ -56,40 +59,40 @@ export function Projects() {
   return (
     <div className="flex h-full flex-col">
       <PageHeader
-        title="Projects"
-        subtitle="Sorted by priority, then by finish score — the projects closest to a valuable finish come first."
+        title={tr("Projects")}
+        subtitle={tr("Sorted by priority, then by finish score — the projects closest to a valuable finish come first.")}
         actions={
           <>
             <Segmented
               value={filter}
               onChange={setFilter}
               options={[
-                { value: "play", label: "In play" },
-                { value: "done", label: "Finished" },
-                { value: "all", label: "All" },
+                { value: "play", label: tr("In play") },
+                { value: "done", label: tr("Finished") },
+                { value: "all", label: tr("All") },
               ]}
             />
             <Button variant="primary" icon={<Plus size={15} />} onClick={() => setCreating(true)}>
-              New project
+              {tr("New project")}
             </Button>
           </>
         }
       />
       <div className="min-h-0 flex-1 overflow-y-auto px-8 pb-8">
         {shown.length === 0 ? (
-          <Empty icon={<FolderKanban size={20} />} title={projects.length ? "Nothing in this view" : "No projects yet"} action={<Button variant="primary" onClick={() => setCreating(true)}>Create a project</Button>}>
-            A project is a folder with a project.md file. Link its local Git repository to track commits and let agents analyze it.
+          <Empty icon={<FolderKanban size={20} />} title={projects.length ? tr("Nothing in this view") : tr("No projects yet")} action={<Button variant="primary" onClick={() => setCreating(true)}>{tr("Create a project")}</Button>}>
+            {tr("A project is a folder with a project.md file. Link its local Git repository to track commits and let agents analyze it.")}
           </Empty>
         ) : (
           <div className="overflow-hidden rounded-2xl border border-line bg-surface">
             <div className="grid grid-cols-[minmax(0,2.2fr)_110px_minmax(150px,1.3fr)_100px_110px_80px_70px] gap-4 border-b border-line px-5 py-2.5 text-xs font-medium text-muted">
-              <span>Project</span>
-              <span>Status</span>
-              <span>Progress</span>
-              <span>Effort left</span>
-              <span>Complexity</span>
-              <span>Value</span>
-              <span className="text-right">Score</span>
+              <span>{tr("Project")}</span>
+              <span>{tr("Status")}</span>
+              <span>{tr("Progress")}</span>
+              <span>{tr("Effort left")}</span>
+              <span>{tr("Complexity")}</span>
+              <span>{tr("Value")}</span>
+              <span className="text-right">{tr("Score")}</span>
             </div>
             {shown.map((p, i) => {
               const prio = str(p, "priority") || "P3";
@@ -114,7 +117,7 @@ export function Projects() {
                     <span className="min-w-0">
                       <span className="display block truncate text-[15px] font-semibold">{title(p)}</span>
                       <span className="block truncate text-xs text-muted">
-                        {[str(p, "category"), str(p, "stage"), open ? `${open} open tasks` : null].filter(Boolean).join(" · ") || "—"}
+                        {[str(p, "category"), stageLabel[str(p, "stage")] ?? str(p, "stage"), open ? plural(open, "open task") : null].filter(Boolean).join(" · ") || "—"}
                       </span>
                     </span>
                   </span>
@@ -125,10 +128,10 @@ export function Projects() {
                     <Bar value={num(p, "progress")} color={priorityColor[prio]} className="flex-1" delay={i * 0.03} />
                     <span className="w-8 text-right text-xs tabular text-muted">{num(p, "progress")}%</span>
                   </span>
-                  <span className="text-sm">{str(p, "remaining_effort") || "?"}</span>
+                  <span className="text-sm">{str(p, "remaining_effort") === "unknown" ? tr("unknown") : str(p, "remaining_effort") || "?"}</span>
                   <span className="flex items-center gap-1.5 text-sm">
                     <span className="size-1.5 rounded-full" style={{ background: complexityColor[cx] }} />
-                    {cx}
+                    {complexityLabel[cx] ?? cx}
                   </span>
                   <Stars value={num(p, "value", 3)} />
                   <span className="text-right text-sm font-semibold tabular">{((p.computed.finish_score as number) ?? 0).toFixed(2)}</span>
@@ -179,7 +182,7 @@ function NewProject({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [priority, setPriority] = useState("P3");
 
   const pick = async () => {
-    const dir = await openDialog({ directory: true, title: "Choose the project's repository folder" });
+    const dir = await openDialog({ directory: true, title: tr("Choose the project's repository folder") });
     if (typeof dir === "string") {
       setRepo(dir);
       if (!name) setName(dir.split(/[\\/]/).pop() ?? "");
@@ -197,7 +200,7 @@ function NewProject({ open, onClose }: { open: boolean; onClose: () => void }) {
         await api.setRepoAccess(repo, true).catch(() => undefined);
         await refreshInfo();
       }
-      toast(`Project ${title(rec)} created`, "ok");
+      toast(tr("Project {title} created", { title: title(rec) }), "ok");
       onClose();
       setName("");
       setRepo("");
@@ -207,7 +210,7 @@ function NewProject({ open, onClose }: { open: boolean; onClose: () => void }) {
   };
 
   return (
-    <Modal open={open} onClose={onClose} title="New project" width={540}>
+    <Modal open={open} onClose={onClose} title={tr("New project")} width={540}>
       <form
         className="space-y-4 p-5"
         onSubmit={(e) => {
@@ -216,40 +219,40 @@ function NewProject({ open, onClose }: { open: boolean; onClose: () => void }) {
         }}
       >
         <div>
-          <Label>Name</Label>
-          <input autoFocus className="field" value={name} onChange={(e) => setName(e.target.value)} placeholder="Project name" />
+          <Label>{tr("Name")}</Label>
+          <input autoFocus className="field" value={name} onChange={(e) => setName(e.target.value)} placeholder={tr("Project name")} />
         </div>
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <Label>Category</Label>
-            <input className="field" value={category} onChange={(e) => setCategory(e.target.value)} placeholder="game, tool, plugin…" />
+            <Label>{tr("Category")}</Label>
+            <input className="field" value={category} onChange={(e) => setCategory(e.target.value)} placeholder={tr("game, tool, plugin…")} />
           </div>
           <div>
-            <Label>Priority</Label>
+            <Label>{tr("Priority")}</Label>
             <Select value={priority} onChange={setPriority} options={PROJECT_PRIORITIES.map((p) => ({ value: p, label: `${p} — ${projectPriorityLabel[p]}`, color: priorityColor[p] }))} />
           </div>
         </div>
         <div>
-          <Label hint="optional">Local repository</Label>
+          <Label hint={tr("optional")}>{tr("Local repository")}</Label>
           <div className="flex gap-2">
-            <input className="field font-mono !text-xs" value={repo} onChange={(e) => setRepo(e.target.value)} placeholder="Path to the project folder" />
+            <input className="field font-mono !text-xs" value={repo} onChange={(e) => setRepo(e.target.value)} placeholder={tr("Path to the project folder")} />
             <Button type="button" icon={<FolderOpen size={15} />} onClick={pick}>
-              Browse
+              {tr("Browse")}
             </Button>
           </div>
           {repo && (
             <label className="mt-2 flex items-center gap-2 text-xs text-muted">
               <input type="checkbox" checked={share} onChange={(e) => setShare(e.target.checked)} className="accent-[var(--accent)]" />
-              Let agents read this repository (read-only). The workspace never copies or changes your source code.
+              {tr("Let agents read this repository (read-only). The workspace never copies or changes your source code.")}
             </label>
           )}
         </div>
         <div className="flex justify-end gap-2 pt-1">
           <Button type="button" variant="ghost" onClick={onClose}>
-            Cancel
+            {tr("Cancel")}
           </Button>
           <Button type="submit" variant="primary" disabled={!name.trim()}>
-            Create project
+            {tr("Create project")}
           </Button>
         </div>
       </form>
@@ -271,8 +274,8 @@ export function ProjectDetail({ id }: { id: string }) {
   const [tab, setTab] = useState<Tab>("overview");
   if (!p) {
     return (
-      <Empty title="Project not found" action={<Button onClick={() => go({ view: "projects" })}>Back to projects</Button>}>
-        It may have been renamed or removed on disk.
+      <Empty title={tr("Project not found")} action={<Button onClick={() => go({ view: "projects" })}>{tr("Back to projects")}</Button>}>
+        {tr("It may have been renamed or removed on disk.")}
       </Empty>
     );
   }
@@ -280,18 +283,18 @@ export function ProjectDetail({ id }: { id: string }) {
   const status = str(p, "status") || "active";
   const open = tasks.filter((t) => t.project === id && isOpenTask(t)).length;
   const tabs: { id: Tab; label: string; count?: number }[] = [
-    { id: "overview", label: "Overview" },
-    { id: "tasks", label: "Tasks", count: open },
-    { id: "repository", label: "Repository", count: projectRepos(p).length },
-    { id: "docs", label: "Documentation" },
-    { id: "reports", label: "Reports" },
+    { id: "overview", label: tr("Overview") },
+    { id: "tasks", label: tr("Tasks"), count: open },
+    { id: "repository", label: tr("Repository"), count: projectRepos(p).length },
+    { id: "docs", label: tr("Documentation") },
+    { id: "reports", label: tr("Reports") },
   ];
 
   return (
     <div className="flex h-full flex-col">
       <div className="px-8 pt-5">
         <button onClick={() => go({ view: "projects" })} className="flex items-center gap-1.5 text-xs text-muted hover:text-text">
-          <ArrowLeft size={13} /> Projects
+          <ArrowLeft size={13} />{" "}{tr("Projects")}
         </button>
         <div className="mt-2 flex items-start gap-4">
           <div className={clsx("min-w-0 flex-1", anon.cls(id))}>
@@ -323,7 +326,7 @@ export function ProjectDetail({ id }: { id: string }) {
           />
           <div className={clsx("text-right", anon.cls(id))}>
             <div className="display text-2xl font-semibold tabular leading-none">{((p.computed.finish_score as number) ?? 0).toFixed(2)}</div>
-            <div className="mt-1 text-xs text-muted">finish score</div>
+            <div className="mt-1 text-xs text-muted">{tr("finish score")}</div>
           </div>
         </div>
         <div className="mt-5 flex gap-1 border-b border-line">
@@ -372,7 +375,7 @@ function Overview({ p }: { p: RecordT }) {
         <Panel>
           <div className="space-y-4 p-5">
             <div>
-              <Label hint={`${shown}% toward the finish line`}>Progress</Label>
+              <Label hint={tr("{shown}% toward the finish line", { shown })}>{tr("Progress")}</Label>
               <div className="relative h-6">
                 <div className="absolute inset-x-0 top-1/2 h-1.5 -translate-y-1/2 rounded-full bg-track" />
                 <motion.div className="absolute left-0 top-1/2 h-1.5 -translate-y-1/2 rounded-full" style={{ background: priorityColor[prio] }} animate={{ width: `${shown}%` }} transition={spring} />
@@ -392,32 +395,32 @@ function Overview({ p }: { p: RecordT }) {
                     setProg(null);
                   }}
                   className="absolute inset-0 w-full cursor-pointer opacity-0"
-                  aria-label="Progress"
+                  aria-label={tr("Progress")}
                 />
                 <motion.div className="pointer-events-none absolute top-1/2 size-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 bg-surface" style={{ borderColor: priorityColor[prio] }} animate={{ left: `${shown}%` }} transition={spring} />
               </div>
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <Label>Stage</Label>
-                <Select value={str(p, "stage")} onChange={(v) => patch(id, { stage: v })} options={STAGES.map((s) => ({ value: s, label: s }))} />
+                <Label>{tr("Stage")}</Label>
+                <Select value={str(p, "stage")} onChange={(v) => patch(id, { stage: v })} options={STAGES.map((s) => ({ value: s, label: stageLabel[s] }))} />
               </div>
               <div>
-                <Label>Value to you</Label>
+                <Label>{tr("Value to you")}</Label>
                 <div className="flex h-[34px] items-center">
                   <Stars value={num(p, "value", 3)} onChange={(v) => patch(id, { value: v })} />
                 </div>
               </div>
               <div>
-                <Label>Effort left</Label>
-                <Select value={str(p, "remaining_effort") || "unknown"} onChange={(v) => patch(id, { remaining_effort: v })} options={EFFORTS.map((e) => ({ value: e, label: e, hint: effortLabel[e] }))} />
+                <Label>{tr("Effort left")}</Label>
+                <Select value={str(p, "remaining_effort") || "unknown"} onChange={(v) => patch(id, { remaining_effort: v })} options={EFFORTS.map((e) => ({ value: e, label: e === "unknown" ? tr("unknown") : e, hint: e === "unknown" ? undefined : effortLabel[e] }))} />
               </div>
               <div>
-                <Label>Complexity</Label>
+                <Label>{tr("Complexity")}</Label>
                 <Select
                   value={str(p, "complexity") || "unknown"}
                   onChange={(v) => patch(id, { complexity: v })}
-                  options={COMPLEXITIES.map((c) => ({ value: c, label: c, color: complexityColor[c] }))}
+                  options={COMPLEXITIES.map((c) => ({ value: c, label: complexityLabel[c], color: complexityColor[c] }))}
                 />
               </div>
             </div>
@@ -427,11 +430,11 @@ function Overview({ p }: { p: RecordT }) {
           <div className="space-y-3.5 p-5">
             {(
               [
-                ["finish_line", "Finish line", "What “done” means, in one sentence"],
-                ["next_milestone", "Next milestone", ""],
-                ["next_action", "Next action", "The single most useful next step"],
-                ["blockers", "Blockers", "Nothing blocking"],
-                ["revenue_path", "Revenue path", "How it earns money"],
+                ["finish_line", tr("Finish line"), tr("What “done” means, in one sentence")],
+                ["next_milestone", tr("Next milestone"), ""],
+                ["next_action", tr("Next action"), tr("The single most useful next step")],
+                ["blockers", tr("Blockers"), tr("Nothing blocking")],
+                ["revenue_path", tr("Revenue path"), tr("How it earns money")],
               ] as const
             ).map(([k, label, ph]) => (
               <div key={k}>
@@ -449,15 +452,15 @@ function Overview({ p }: { p: RecordT }) {
             ))}
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <Label>Category</Label>
+                <Label>{tr("Category")}</Label>
                 <InlineInput value={str(p, "category")} onCommit={(v) => patch(id, { category: v || null })} />
               </div>
               <div>
-                <Label>Engine / stack</Label>
+                <Label>{tr("Engine / stack")}</Label>
                 <InlineInput value={str(p, "engine")} onCommit={(v) => patch(id, { engine: v || null })} />
               </div>
             </div>
-            <div className="text-xs text-faint">Last reviewed by an agent: {str(p, "last_reviewed") || "never"}</div>
+            <div className="text-xs text-faint">{tr("Last reviewed by an agent: {date}", { date: str(p, "last_reviewed") || tr("never") })}</div>
           </div>
         </Panel>
       </div>
@@ -478,27 +481,27 @@ export function BodyEditor({ rec }: { rec: RecordT }) {
       await api.update(rec.id, {}, { body: draft, baseHash: base });
       await reload();
       setEditing(false);
-      toast("Saved", "ok");
+      toast(tr("Saved"), "ok");
     } catch (e) {
       toast(errorText(e), "error");
     }
   };
   return (
     <Panel
-      title="Notes"
+      title={tr("Notes")}
       action={
         editing ? (
           <div className="flex gap-2">
             <Button size="sm" variant="ghost" onClick={() => setEditing(false)}>
-              Discard
+              {tr("Discard")}
             </Button>
             <Button size="sm" variant="primary" onClick={save}>
-              Save notes
+              {tr("Save notes")}
             </Button>
           </div>
         ) : (
           <Button size="sm" onClick={() => (setDraft(rec.body), setBase(rec.hash), setEditing(true))}>
-            Edit Markdown
+            {tr("Edit Markdown")}
           </Button>
         )
       }
@@ -520,7 +523,7 @@ export function BodyEditor({ rec }: { rec: RecordT }) {
         ) : rec.body.trim() ? (
           <Markdown text={rec.body} />
         ) : (
-          <p className="text-sm text-muted">No notes yet.</p>
+          <p className="text-sm text-muted">{tr("No notes yet.")}</p>
         )}
       </div>
     </Panel>
@@ -532,7 +535,7 @@ function ProjectRepos({ p }: { p: RecordT }) {
   const refreshInfo = useStore((s) => s.refreshInfo);
   const repos = projectRepos(p);
   const add = async () => {
-    const dir = await openDialog({ directory: true, title: "Choose a repository folder" });
+    const dir = await openDialog({ directory: true, title: tr("Choose a repository folder") });
     if (typeof dir !== "string") return;
     const path = dir.replace(/\\/g, "/");
     const list = Array.isArray(p.fm.repositories) ? (p.fm.repositories as string[]) : repos;
@@ -553,8 +556,8 @@ function ProjectRepos({ p }: { p: RecordT }) {
   return (
     <div className="space-y-4">
       {repos.length === 0 ? (
-        <Empty icon={<FolderOpen size={20} />} title="No repository linked" action={<Button variant="primary" onClick={add}>Link a local repository</Button>}>
-          The workspace only stores the path. Your source code stays where it is and is never modified.
+        <Empty icon={<FolderOpen size={20} />} title={tr("No repository linked")} action={<Button variant="primary" onClick={add}>{tr("Link a local repository")}</Button>}>
+          {tr("The workspace only stores the path. Your source code stays where it is and is never modified.")}
         </Empty>
       ) : (
         <>
@@ -562,7 +565,7 @@ function ProjectRepos({ p }: { p: RecordT }) {
             <RepoCard key={r} path={r} projectName={title(p)} onRemove={() => remove(r)} expanded />
           ))}
           <Button icon={<Plus size={15} />} onClick={add}>
-            Link another repository
+            {tr("Link another repository")}
           </Button>
         </>
       )}
@@ -575,14 +578,14 @@ function HideInAnonymous({ marked, active, onChange }: { marked: boolean; active
   return (
     <button
       onClick={() => onChange(!marked)}
-      data-tip={marked ? (active ? "Hidden now — anonymous mode is on" : "Will be hidden when anonymous mode is on") : "Shown in anonymous mode"}
+      data-tip={marked ? (active ? tr("Hidden now — anonymous mode is on") : tr("Will be hidden when anonymous mode is on")) : tr("Shown in anonymous mode")}
       className={clsx(
         "mt-1 flex h-8 items-center gap-2 rounded-lg border px-3 text-xs font-medium transition-colors",
         marked ? "border-[color-mix(in_oklab,var(--violet)_45%,transparent)] bg-[color-mix(in_oklab,var(--violet)_12%,transparent)] text-violet" : "border-line text-muted hover:text-text",
       )}
     >
       {marked ? <EyeOff size={14} /> : <Eye size={14} />}
-      {marked ? "Hidden in anonymous mode" : "Hide in anonymous mode"}
+      {marked ? tr("Hidden in anonymous mode") : tr("Hide in anonymous mode")}
     </button>
   );
 }

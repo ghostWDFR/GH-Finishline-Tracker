@@ -11,16 +11,19 @@ import { AUTHOR, AUTHOR_URL, REPO_URL } from "../lib/links";
 import { Bell, FolderOpen, GitBranch, Import, Wrench } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, errorText, type Background, type Commit, type RepoStatus } from "../lib/api";
-import { plural, relDay } from "../lib/meta";
+import { relDay } from "../lib/meta";
 import { useStore } from "../lib/store";
 import { Button, Chip, InlineInput, Label, PageHeader, Panel, Select, Spinner } from "../components/ui";
 import { NAV, canHide, hiddenSections } from "../components/Shell";
 import { revealFolder } from "./Projects";
+import { LANGUAGES, findLanguage, plural, tr, tx } from "../lib/i18n";
 
 export function SettingsView() {
   const info = useStore((s) => s.info);
   const snap = useStore((s) => s.snap);
   const setTheme = useStore((s) => s.setTheme);
+  const setLanguage = useStore((s) => s.setLanguage);
+  const language = findLanguage(useStore((s) => s.info?.settings.language));
   const theme = findTheme(info?.settings.theme);
   const toast = useStore((s) => s.toast);
   const reload = useStore((s) => s.reload);
@@ -30,19 +33,19 @@ export function SettingsView() {
 
   return (
     <div className="h-full overflow-y-auto">
-      <PageHeader title="Settings" />
+      <PageHeader title={tr("Settings")} />
       <div className="grid max-w-[1100px] grid-cols-2 gap-5 px-8 pb-10 max-[1150px]:grid-cols-1">
-        <Panel title="Workspace">
+        <Panel title={tr("Workspace")}>
           <div className="space-y-4 px-5 pb-5">
             <div>
-              <Label>Folder</Label>
+              <Label>{tr("Folder")}</Label>
               <div className="flex gap-2">
                 <div className="field selectable truncate font-mono !text-xs">{snap?.root}</div>
                 <Button icon={<FolderOpen size={14} />} onClick={() => snap && revealFolder(snap.root)}>
-                  Show
+                  {tr("Show")}
                 </Button>
               </div>
-              <p className="mt-1.5 text-xs text-faint">All your data lives here as Markdown. You can edit, copy or back it up with any tool.</p>
+              <p className="mt-1.5 text-xs text-faint">{tr("All your data lives here as Markdown. You can edit, copy or back it up with any tool.")}</p>
             </div>
             <div className="flex flex-wrap gap-2">
               <Button
@@ -52,7 +55,7 @@ export function SettingsView() {
                   await boot();
                 }}
               >
-                Switch workspace
+                {tr("Switch workspace")}
               </Button>
               <Button
                 icon={repairing ? <Spinner /> : <Wrench size={14} />}
@@ -61,14 +64,14 @@ export function SettingsView() {
                   try {
                     const changed = await api.repair();
                     await reload();
-                    toast(changed.length ? `Assigned ids in ${changed.length} files` : "Nothing to repair — every record has an id", "ok");
+                    toast(changed.length ? tr("Assigned ids in {count}", { count: plural(changed.length, "file") }) : tr("Nothing to repair — every record has an id"), "ok");
                   } catch (e) {
                     toast(errorText(e), "error");
                   }
                   setRepairing(false);
                 }}
               >
-                Repair missing ids
+                {tr("Repair missing ids")}
               </Button>
             </div>
             {snap && snap.issues.length > 0 && (
@@ -82,10 +85,10 @@ export function SettingsView() {
           </div>
         </Panel>
 
-        <Panel title="Appearance & tools">
+        <Panel title={tr("Appearance & tools")}>
           <div className="space-y-4 px-5 pb-5">
             <div>
-              <Label>Theme</Label>
+              <Label>{tr("Theme")}</Label>
               <div className="flex flex-wrap gap-1.5">
                 {THEMES.map((t) => (
                   <button
@@ -102,26 +105,30 @@ export function SettingsView() {
                       <span className="flex-1" style={{ background: "var(--bg)" }} />
                       <span className="flex-1" style={{ background: "var(--accent)" }} />
                     </span>
-                    {t.label}
+                    {tr(t.label)}
                   </button>
                 ))}
               </div>
             </div>
             <div>
-              <Label hint="used by “Open in editor”">Editor command</Label>
+              <Label>{tr("Language")}</Label>
+              <Select value={language.id} onChange={setLanguage} options={LANGUAGES.map((l) => ({ value: l.id, label: l.label }))} />
+            </div>
+            <div>
+              <Label hint={tr("used by “Open in editor”")}>{tr("Editor command")}</Label>
               <InlineInput
                 value={info?.settings.editor_command ?? "code"}
                 onCommit={async (v) => {
                   await api.savePreferences({ editorCommand: v.trim() || "code" });
                   await refreshInfo();
-                  toast("Editor command saved", "ok");
+                  toast(tr("Editor command saved"), "ok");
                 }}
               />
             </div>
             <div>
-              <Label>App data</Label>
+              <Label>{tr("App data")}</Label>
               <div className="field selectable truncate font-mono !text-xs">{info?.data_dir}</div>
-              <p className="mt-1.5 text-xs text-faint">Settings live in this folder next to the program, not in AppData. The webview keeps no data between runs. Version {info?.version}.</p>
+              <p className="mt-1.5 text-xs text-faint">{tx("Settings live in this folder next to the program, not in AppData. The webview keeps no data between runs. Version {version}.", { version: info?.version ?? "" })}</p>
             </div>
           </div>
         </Panel>
@@ -141,31 +148,27 @@ export function SettingsView() {
 function About({ version }: { version?: string }) {
   const [licenses, setLicenses] = useState(false);
   return (
-    <Panel title="About">
+    <Panel title={tr("About")}>
       <div className="space-y-1.5 px-5 pb-5 text-sm text-muted">
         <p>GH Finishline Tracker{version ? ` ${version}` : ""}</p>
         <p>
-          Made by{" "}
+          {tr("Made by")}{" "}
           <button className="text-accent hover:underline" data-tip={AUTHOR_URL} onClick={() => openUrl(AUTHOR_URL).catch(() => undefined)}>
             {AUTHOR}
           </button>
           .
         </p>
         <p>
-          New versions and source code:{" "}
-          <button className="text-accent hover:underline" data-tip={REPO_URL} onClick={() => openUrl(REPO_URL).catch(() => undefined)}>
+          {tx("New versions and source code: {link}. Links open in your browser.", { link: <button className="text-accent hover:underline" data-tip={REPO_URL} onClick={() => openUrl(REPO_URL).catch(() => undefined)}>
             {REPO_URL.replace("https://", "")}
-          </button>
-          . Links open in your browser.
+          </button> })}
         </p>
         <p>
-          The program is provided as is, without warranty of any kind, as far as the law allows. Keep backups of your workspace.{" "}
-          <button className="text-accent hover:underline" onClick={() => setLicenses(true)}>
-            Licenses
-          </button>{" "}
-          shows the full terms and the licenses of the components the program includes.
+          {tx("The program is provided as is, without warranty of any kind, as far as the law allows. Keep backups of your workspace. {link} shows the full terms and the licenses of the components the program includes.", { link: <button className="text-accent hover:underline" onClick={() => setLicenses(true)}>
+            {tr("Licenses")}
+          </button> })}
         </p>
-        <p className="text-xs text-faint">© 2026 {AUTHOR}. All rights reserved.</p>
+        <p className="text-xs text-faint">{tx("© 2026 {author}. All rights reserved.", { author: AUTHOR })}</p>
       </div>
       <Licenses open={licenses} onClose={() => setLicenses(false)} version={version} />
     </Panel>
@@ -178,7 +181,7 @@ function InvalidRecords() {
   if (!bad.length) return null;
   return (
     <div>
-      <Label>Files that need attention</Label>
+      <Label>{tr("Files that need attention")}</Label>
       <ul className="space-y-1 text-xs">
         {bad.slice(0, 12).map((r) => (
           <li key={r.path} className="flex gap-2">
@@ -208,11 +211,10 @@ function SidebarSettings() {
     }
   };
   return (
-    <Panel title="Sidebar">
+    <Panel title={tr("Sidebar")}>
       <div className="space-y-3 px-5 pb-5">
         <p className="text-sm text-muted">
-          Untick the sections you do not use in this workspace. A hidden section keeps its records and its files, and agents can still work with them; you can
-          bring it back here at any time.
+          {tr("Untick the sections you do not use in this workspace. A hidden section keeps its records and its files, and agents can still work with them; you can bring it back here at any time.")}
         </p>
         <ul className="grid grid-cols-2 gap-x-3 gap-y-0.5">
           {NAV.filter((n) => canHide(n.view)).map((n) => (
@@ -220,13 +222,13 @@ function SidebarSettings() {
               <label className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm hover:bg-hover">
                 <input type="checkbox" className="accent-[var(--accent)]" checked={!hidden.has(n.view)} onChange={(e) => set(n.view, e.target.checked)} />
                 <span className="text-muted">{n.icon}</span>
-                <span className={hidden.has(n.view) ? "text-faint" : undefined}>{n.label}</span>
+                <span className={hidden.has(n.view) ? "text-faint" : undefined}>{tr(n.label)}</span>
               </label>
             </li>
           ))}
         </ul>
         <p className="text-xs text-faint">
-          {hidden.size ? `${hidden.size} hidden. Their Ctrl+number shortcuts are off; the other sections keep their numbers.` : "Every section is shown."}
+          {hidden.size ? tr("{n} hidden. Their Ctrl+number shortcuts are off; the other sections keep their numbers.", { n: hidden.size }) : tr("Every section is shown.")}
         </p>
       </div>
     </Panel>
@@ -260,28 +262,28 @@ function BackgroundSettings() {
     </label>
   );
   return (
-    <Panel title={<span className="flex items-center gap-2"><Bell size={14} className="text-muted" /> Tray and notices</span>}>
+    <Panel title={<span className="flex items-center gap-2"><Bell size={14} className="text-muted" />{" "}{tr("Tray and notices")}</span>}>
       <div className="space-y-3 px-5 pb-5">
-        {tick("Keep running in the tray", "Closing the window hides it. The tray icon opens it again; its menu has Quit.", settings.close_to_tray, (on) => save({ close_to_tray: on }))}
+        {tick(tr("Keep running in the tray"), tr("Closing the window hides it. The tray icon opens it again; its menu has Quit."), settings.close_to_tray, (on) => save({ close_to_tray: on }))}
         <div>
-          <Label hint="a small window in the corner of the screen">Notices</Label>
-          {tick("Tasks due today and overdue", "Once a day, for all tasks together.", settings.notify_tasks, (on) => save({ notify_tasks: on }))}
-          {tick("Subscription payments", "Ahead of the payment, and again on its day.", settings.notify_payments, (on) => save({ notify_payments: on }))}
+          <Label hint={tr("a small window in the corner of the screen")}>{tr("Notices")}</Label>
+          {tick(tr("Tasks due today and overdue"), tr("Once a day, for all tasks together."), settings.notify_tasks, (on) => save({ notify_tasks: on }))}
+          {tick(tr("Subscription payments"), tr("Ahead of the payment, and again on its day."), settings.notify_payments, (on) => save({ notify_payments: on }))}
           {settings.notify_payments && (
             <div className="flex items-center gap-2 py-1.5 pl-8 text-sm text-muted">
-              Announce a payment
+              {tr("Announce a payment")}
               <Select
                 className="!h-8 !w-40"
                 value={String(settings.notify_payment_days)}
                 onChange={(v) => save({ notify_payment_days: Number(v) })}
-                options={Array.from({ length: MAX_PAYMENT_NOTICE_DAYS + 1 }, (_, d) => ({ value: String(d), label: d === 0 ? "on its day only" : `${plural(d, "day")} ahead` }))}
+                options={Array.from({ length: MAX_PAYMENT_NOTICE_DAYS + 1 }, (_, d) => ({ value: String(d), label: d === 0 ? tr("on its day only") : tr("{count} ahead", { count: plural(d, "day") }) }))}
               />
             </div>
           )}
-          {tick("Reports from agents", "When an agent writes a report while this window is not in front.", settings.notify_reports, (on) => save({ notify_reports: on }))}
+          {tick(tr("Reports from agents"), tr("When an agent writes a report while this window is not in front."), settings.notify_reports, (on) => save({ notify_reports: on }))}
         </div>
         <p className="text-xs text-faint">
-          Notices appear only while the program runs, so they work best together with the tray. In anonymous mode they say how many, never what.
+          {tr("Notices appear only while the program runs, so they work best together with the tray. In anonymous mode they say how many, never what.")}
         </p>
       </div>
     </Panel>
@@ -293,14 +295,12 @@ function AnonymousSettings() {
   const anon = useAnon();
   const setAnonymous = useStore((s) => s.setAnonymous);
   return (
-    <Panel title={<span className="flex items-center gap-2"><EyeOff size={14} className="text-muted" /> Anonymous mode</span>}>
+    <Panel title={<span className="flex items-center gap-2"><EyeOff size={14} className="text-muted" />{" "}{tr("Anonymous mode")}</span>}>
       <div className="space-y-3 px-5 pb-5">
         <p className="text-sm text-muted">
-          For streams, screenshots and screen sharing. While the mode is on (switch in the title bar), everything that belongs to the projects
-          checked below is blurred: names, tasks, repositories, documents, reports and related subscriptions. The Subscriptions, Income and Expenses
-          pages are blurred as a whole; each has a switch at its top if you want it to stay readable.
+          {tr("For streams, screenshots and screen sharing. While the mode is on (switch in the title bar), everything that belongs to the projects checked below is blurred: names, tasks, repositories, documents, reports and related subscriptions. The Subscriptions, Income and Expenses pages are blurred as a whole; each has a switch at its top if you want it to stay readable.")}
         </p>
-        <div className={clsx("text-xs", anon.on ? "text-violet" : "text-faint")}>{anon.on ? "Anonymous mode is on." : "Anonymous mode is off."}</div>
+        <div className={clsx("text-xs", anon.on ? "text-violet" : "text-faint")}>{anon.on ? tr("Anonymous mode is on.") : tr("Anonymous mode is off.")}</div>
         <ul className="max-h-64 space-y-0.5 overflow-y-auto">
           {projects.map((p) => (
             <li key={p.id}>
@@ -315,7 +315,7 @@ function AnonymousSettings() {
               </label>
             </li>
           ))}
-          {projects.length === 0 && <li className="text-sm text-faint">No projects yet.</li>}
+          {projects.length === 0 && <li className="text-sm text-faint">{tr("No projects yet.")}</li>}
         </ul>
       </div>
     </Panel>
@@ -348,66 +348,66 @@ function GitSync() {
     setBusy(action);
     try {
       const r = (await api.wsGit(action, extra)) as { output?: string };
-      setOut((r?.output ?? "").trim() || "Done.");
-      toast(`git ${action} finished`, "ok");
+      setOut((r?.output ?? "").trim() || tr("Done."));
+      toast(tr("git {action} finished", { action }), "ok");
       if (action === "commit") setMsg("");
     } catch (e) {
       setOut(errorText(e));
-      toast(`git ${action} failed — see the output below`, "error");
+      toast(tr("git {action} failed — see the output below", { action }), "error");
     }
     setBusy(null);
     refresh();
   };
 
   return (
-    <Panel title={<span className="flex items-center gap-2"><GitBranch size={14} className="text-muted" /> Sync with Git</span>}>
+    <Panel title={<span className="flex items-center gap-2"><GitBranch size={14} className="text-muted" />{" "}{tr("Sync with Git")}</span>}>
       <div className="space-y-4 px-5 pb-5">
         {!status ? (
           <Spinner />
         ) : !status.is_repo ? (
           <>
-            <p className="text-sm text-muted">The workspace is not a Git repository. Initialize one to keep history and sync through GitHub, GitLab or any Git remote.</p>
+            <p className="text-sm text-muted">{tr("The workspace is not a Git repository. Initialize one to keep history and sync through GitHub, GitLab or any Git remote.")}</p>
             <Button variant="primary" onClick={() => run("init")} disabled={!!busy}>
-              Initialize Git
+              {tr("Initialize Git")}
             </Button>
           </>
         ) : (
           <>
             <div className="flex flex-wrap items-center gap-2 text-sm">
               <Chip color="var(--p3)">{status.branch}</Chip>
-              <span className="text-muted">{status.changes?.length ?? 0} changed files</span>
+              <span className="text-muted">{plural(status.changes?.length ?? 0, "changed file")}</span>
               {status.upstream && (
                 <span className="text-muted">
                   · ↑{status.ahead} ↓{status.behind} {status.upstream}
                 </span>
               )}
-              {!!status.conflicts && <Chip color="var(--p1)">{status.conflicts} conflicts</Chip>}
+              {!!status.conflicts && <Chip color="var(--p1)">{plural(status.conflicts, "conflict")}</Chip>}
             </div>
             {!!status.conflicts && (
               <p className="rounded-lg bg-[color-mix(in_oklab,var(--p1)_10%,transparent)] p-3 text-xs text-p1">
-                Some files have merge conflicts. Open them in your editor, keep the right lines, remove the &lt;&lt;&lt;&lt;&lt;&lt;&lt; / &gt;&gt;&gt;&gt;&gt;&gt;&gt; markers, then commit. The app refreshes automatically.
+                {tr("Some files have merge conflicts. Open them in your editor, keep the right lines, remove the <<<<<<< / >>>>>>> markers, then commit. The app refreshes automatically.")}
               </p>
             )}
             <div className="flex gap-2">
-              <input className="field" placeholder="Commit message" value={msg} onChange={(e) => setMsg(e.target.value)} />
+              <input className="field" placeholder={tr("Commit message")} value={msg} onChange={(e) => setMsg(e.target.value)} />
               <Button variant="primary" disabled={!msg.trim() || !!busy} onClick={() => run("commit", { message: msg })}>
-                Commit all
+                {tr("Commit all")}
               </Button>
             </div>
             <div className="flex gap-2">
               <Button disabled={!!busy || !status.remote} onClick={() => run("pull")}>
-                {busy === "pull" ? <Spinner /> : null} Pull
+                {busy === "pull" ? <Spinner /> : null}{" "}{tr("Pull")}
               </Button>
               <Button disabled={!!busy || !status.remote} onClick={() => run("push")}>
-                {busy === "push" ? <Spinner /> : null} Push
+                {busy === "push" ? <Spinner /> : null}{" "}{tr("Push")}
               </Button>
             </div>
             <div>
-              <Label hint={status.remote ?? "no remote"}>Remote URL</Label>
+              <Label hint={status.remote ?? tr("no remote")}>{tr("Remote URL")}</Label>
               <div className="flex gap-2">
                 <input className="field font-mono !text-xs" placeholder="git@github.com:me/workspace.git" value={remote} onChange={(e) => setRemote(e.target.value)} />
                 <Button disabled={!remote.trim() || !!busy} onClick={() => run("remote", { url: remote.trim() })}>
-                  Set
+                  {tr("Set")}
                 </Button>
               </div>
             </div>
@@ -442,8 +442,9 @@ export function ImportObsidian({ compact }: { compact?: boolean }) {
     try {
       const r = await api.importObsidian(src, share);
       await refreshInfo();
-      setResult(`Imported ${r.projects.length} projects and ${r.reports.length} reports.${r.skipped.length ? ` Skipped: ${r.skipped.join(", ")}.` : ""}`);
-      toast(`Imported ${r.projects.length} projects`, "ok");
+      const done = tr("Imported {projects} and {reports}.", { projects: plural(r.projects.length, "project"), reports: plural(r.reports.length, "report") });
+      setResult(r.skipped.length ? `${done} ${tr("Skipped: {names}.", { names: r.skipped.join(", ") })}` : done);
+      toast(tr("Imported {projects}", { projects: plural(r.projects.length, "project") }), "ok");
     } catch (e) {
       toast(errorText(e), "error");
     }
@@ -451,32 +452,32 @@ export function ImportObsidian({ compact }: { compact?: boolean }) {
   };
   const body = (
     <div className="space-y-3">
-      <p className="text-sm text-muted">Bring in project pages and reports from an Obsidian vault that has a Projects folder. The vault itself is only read.</p>
+      <p className="text-sm text-muted">{tr("Bring in project pages and reports from an Obsidian vault that has a Projects folder. The vault itself is only read.")}</p>
       <div className="flex gap-2">
-        <input className="field font-mono !text-xs" value={src} onChange={(e) => setSrc(e.target.value)} placeholder="Path to the Obsidian vault" />
+        <input className="field font-mono !text-xs" value={src} onChange={(e) => setSrc(e.target.value)} placeholder={tr("Path to the Obsidian vault")} />
         <Button
           icon={<FolderOpen size={14} />}
           onClick={async () => {
-            const d = await openDialog({ directory: true, title: "Choose the Obsidian tracker folder" });
+            const d = await openDialog({ directory: true, title: tr("Choose the Obsidian tracker folder") });
             if (typeof d === "string") setSrc(d);
           }}
         >
-          Browse
+          {tr("Browse")}
         </Button>
       </div>
       <label className="flex items-center gap-2 text-xs text-muted">
         <input type="checkbox" checked={share} onChange={(e) => setShare(e.target.checked)} className="accent-[var(--accent)]" />
-        Let agents read the imported repositories (read-only)
+        {tr("Let agents read the imported repositories (read-only)")}
       </label>
       <Button variant="primary" icon={busy ? <Spinner /> : <Import size={14} />} disabled={!src.trim() || busy} onClick={run}>
-        Import
+        {tr("Import")}
       </Button>
       {result && <p className="text-sm text-ok">{result}</p>}
     </div>
   );
   if (compact) return body;
   return (
-    <Panel title="Import from Obsidian">
+    <Panel title={tr("Import from Obsidian")}>
       <div className="px-5 pb-5">{body}</div>
     </Panel>
   );

@@ -41,13 +41,18 @@ import {
   taskRank,
   title,
   today,
-  LOCALE, plural, taskCardStyle, taskColor, TASK_COLORS, taskColorLabel } from "../lib/meta";
+  taskCardStyle,
+  taskColor,
+  TASK_COLORS,
+  taskColorLabel,
+} from "../lib/meta";
 import { useRecord, useRecords, useStore } from "../lib/store";
 import { CARD_IN_AIR_Z, pauseAgentMotion } from "../lib/agentMotion";
 import { anonCls, useAnon } from "../lib/anon";
 import { Button, Chip, Empty, IconButton, Label, Modal, PageHeader, Segmented, Select, softSpring, SpaceHint, spring, Switch, useOutside, useSpaceToConfirm } from "../components/ui";
 import { FolderIcon, TaskIcon } from "../components/TaskIcon";
 import { bump, Heatmap, type DayCounts } from "../components/Heatmap";
+import { LOCALE, capital, plural, tr, tx } from "../lib/i18n";
 
 type Mode = "board" | "list" | "calendar";
 
@@ -158,14 +163,14 @@ export function Tasks({ projectId, embedded }: { projectId?: string; embedded?: 
         value={mode}
         onChange={setMode}
         options={[
-          { value: "board", label: "Board", icon: <Columns3 size={14} /> },
-          { value: "list", label: "List", icon: <List size={14} /> },
-          { value: "calendar", label: "Calendar", icon: <CalendarDays size={14} /> },
+          { value: "board", label: tr("Board"), icon: <Columns3 size={14} /> },
+          { value: "list", label: tr("List"), icon: <List size={14} /> },
+          { value: "calendar", label: tr("Calendar"), icon: <CalendarDays size={14} /> },
         ]}
       />
       <div className="relative ml-2">
         <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-faint" />
-        <input className="field !h-8 !w-56 !pl-8" placeholder="Filter by title, tag, id" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input className="field !h-8 !w-56 !pl-8" placeholder={tr("Filter by title, tag, id")} value={q} onChange={(e) => setQ(e.target.value)} />
         {q && (
           <button className="absolute right-2 top-1/2 -translate-y-1/2 text-faint hover:text-text" onClick={() => setQ("")}>
             <X size={13} />
@@ -177,14 +182,14 @@ export function Tasks({ projectId, embedded }: { projectId?: string; embedded?: 
           value={project}
           onChange={setProject}
           className="!h-8 !w-48"
-          options={[{ value: "all", label: "All projects" }, { value: "global", label: "Global tasks" }, ...projects.map((p) => ({ value: p.id, label: anon.name(p) }))]}
+          options={[{ value: "all", label: tr("All projects") }, { value: "global", label: tr("Global tasks") }, ...projects.map((p) => ({ value: p.id, label: anon.name(p) }))]}
         />
       )}
       <Select
         value={prio}
         onChange={setPrio}
         className="!h-8 !w-40"
-        options={[{ value: "all", label: "Any priority" }, ...TASK_PRIORITIES.map((p) => ({ value: p, label: priorityLabel[p], color: priorityColor[p] }))]}
+        options={[{ value: "all", label: tr("Any priority") }, ...TASK_PRIORITIES.map((p) => ({ value: p, label: priorityLabel[p], color: priorityColor[p] }))]}
       />
       <ColumnsMenu hidden={hidden} onChange={setHidden} />
       <span className="ml-auto text-xs tabular text-faint">{plural(tasks.length, "task")}</span>
@@ -195,11 +200,11 @@ export function Tasks({ projectId, embedded }: { projectId?: string; embedded?: 
     <div className={clsx("flex min-h-0 flex-col", embedded ? "" : "h-full")}>
       {!embedded && (
         <PageHeader
-          title="Tasks"
-          subtitle="Every card is a Markdown file. Changes here are written straight to disk."
+          title={tr("Tasks")}
+          subtitle={tr("Every card is a Markdown file. Changes here are written straight to disk.")}
           actions={
             <Button variant="primary" icon={<Plus size={15} />} onClick={() => openQuickTask({ project: projectId ?? (project.startsWith("all") || project === "global" ? null : project) })}>
-              New task
+              {tr("New task")}
             </Button>
           }
         />
@@ -207,8 +212,8 @@ export function Tasks({ projectId, embedded }: { projectId?: string; embedded?: 
       {toolbar}
       {all.length > 0 && (
         <div className={clsx("grid shrink-0 grid-cols-2 gap-3 pb-4", embedded ? "" : "px-8")}>
-          <Heatmap title="Tasks added" counts={activity.added} noun={["task", "tasks"]} color="var(--accent)" />
-          <Heatmap title="Tasks closed" counts={activity.closed} noun={["task", "tasks"]} color="var(--ok)" />
+          <Heatmap title={tr("Tasks added")} counts={activity.added} noun={{ one: "task", none: tr("No tasks") }} color="var(--accent)" />
+          <Heatmap title={tr("Tasks closed")} counts={activity.closed} noun={{ one: "task", none: tr("No tasks") }} color="var(--ok)" />
         </div>
       )}
       <AnimatePresence mode="wait">
@@ -221,8 +226,8 @@ export function Tasks({ projectId, embedded }: { projectId?: string; embedded?: 
           className={clsx("min-h-0 flex-1", embedded ? "" : "px-8 pb-6")}
         >
           {all.length === 0 ? (
-            <Empty title="No tasks yet" action={<Button variant="primary" onClick={() => openQuickTask()}>Create the first task</Button>}>
-              Tasks are Markdown files in each project's Tasks folder, or in Tasks/Global.
+            <Empty title={tr("No tasks yet")} action={<Button variant="primary" onClick={() => openQuickTask()}>{tr("Create the first task")}</Button>}>
+              {tr("Tasks are Markdown files in each project's Tasks folder, or in Tasks/Global.")}
             </Empty>
           ) : mode === "board" ? (
             <Board tasks={tasks} columns={columns} {...folderProps} projectName={projectName} showProject={!projectId} />
@@ -276,7 +281,7 @@ function ColumnsMenu({ hidden, onChange }: { hidden: Set<string>; onChange: (nex
         aria-expanded={open}
         className={clsx(open && "bg-hover text-text")}
       >
-        Columns
+        {tr("Columns")}
         {hidden.size > 0 && <span className="tabular text-faint">{shown}/{COLUMN_IDS.length}</span>}
       </Button>
       </span>
@@ -293,7 +298,7 @@ function ColumnsMenu({ hidden, onChange }: { hidden: Set<string>; onChange: (nex
               style={{ top: pos.top, left: pos.left, transformOrigin: "top left" }}
               onClick={(e) => e.stopPropagation()}
             >
-              <p className="px-2.5 pb-1 pt-1.5 text-xs text-faint">Shown columns. Hidden tasks are not changed.</p>
+              <p className="px-2.5 pb-1 pt-1.5 text-xs text-faint">{tr("Shown columns. Hidden tasks are not changed.")}</p>
               {COLUMN_IDS.map((c) => {
                 const on = !hidden.has(c);
                 const last = on && shown === 1;
@@ -301,20 +306,20 @@ function ColumnsMenu({ hidden, onChange }: { hidden: Set<string>; onChange: (nex
                   <div
                     key={c}
                     onClick={() => !last && toggle(c)}
-                    data-tip={last ? "At least one column stays shown" : undefined}
+                    data-tip={last ? tr("At least one column stays shown") : undefined}
                     className={clsx("flex h-8 items-center gap-2.5 rounded-lg px-2.5 text-sm", last ? "opacity-60" : "cursor-pointer hover:bg-hover")}
                   >
                     <span className="size-2 shrink-0 rounded-full" style={{ background: statusColor[c] }} />
                     <span className={clsx("flex-1", on ? "text-text" : "text-muted")}>{statusLabel[c]}</span>
                     <span onClick={(e) => e.stopPropagation()} className={clsx(last && "pointer-events-none")}>
-                      <Switch on={on} onChange={() => toggle(c)} label={`Show ${statusLabel[c]}`} />
+                      <Switch on={on} onChange={() => toggle(c)} label={tr("Show {status}", { status: statusLabel[c] })} />
                     </span>
                   </div>
                 );
               })}
               {hidden.size > 0 && (
                 <button onClick={() => onChange(new Set())} className="mt-1 flex h-8 w-full items-center rounded-lg border-t border-line-soft px-2.5 text-sm text-muted hover:bg-hover hover:text-text">
-                  Show all columns
+                  {tr("Show all columns")}
                 </button>
               )}
             </motion.div>
@@ -351,7 +356,7 @@ function GroupEditor({ form, onClose, project }: { form: GroupForm | null; onClo
     const text = name.trim();
     if (!text) return;
     if (id) await patch(id, { title: text, color: color || null });
-    else if (await createRecord("group", { title: text, project, color: color || null, column: form?.column ?? null })) toast(`Group created: ${text}`, "ok");
+    else if (await createRecord("group", { title: text, project, color: color || null, column: form?.column ?? null })) toast(tr("Group created: {text}", { text }), "ok");
     onClose();
   };
   const remove = async () => {
@@ -359,7 +364,7 @@ function GroupEditor({ form, onClose, project }: { form: GroupForm | null; onClo
     onClose();
     try {
       await api.remove(id);
-      toast("Group deleted. Its tasks are still on the board.", "ok");
+      toast(tr("Group deleted. Its tasks are still on the board."), "ok");
     } catch (e) {
       toast(errorText(e), "error");
     }
@@ -367,7 +372,7 @@ function GroupEditor({ form, onClose, project }: { form: GroupForm | null; onClo
   };
 
   return (
-    <Modal open={!!form} onClose={onClose} title={id ? "Edit group" : "New group"} width={440}>
+    <Modal open={!!form} onClose={onClose} title={id ? tr("Edit group") : tr("New group")} width={440}>
       <form
         className="space-y-4 p-5"
         onSubmit={(e) => {
@@ -376,18 +381,18 @@ function GroupEditor({ form, onClose, project }: { form: GroupForm | null; onClo
         }}
       >
         <div>
-          <Label>Name</Label>
-          <input autoFocus className="field" value={name} onChange={(e) => setName(e.target.value)} placeholder="Release checklist" />
+          <Label>{tr("Name")}</Label>
+          <input autoFocus className="field" value={name} onChange={(e) => setName(e.target.value)} placeholder={tr("Release checklist")} />
         </div>
         <div>
-          <Label>Folder color</Label>
-          <div className="flex items-center gap-1.5" role="radiogroup" aria-label="Folder color">
+          <Label>{tr("Folder color")}</Label>
+          <div className="flex items-center gap-1.5" role="radiogroup" aria-label={tr("Folder color")}>
             <button
               type="button"
               role="radio"
               aria-checked={!color}
-              data-tip="Default folder"
-              aria-label="Default folder"
+              data-tip={tr("Default folder")}
+              aria-label={tr("Default folder")}
               onClick={() => setColor("")}
               className={clsx("grid size-6 place-items-center rounded-full border text-faint transition-colors hover:text-text", !color ? "border-text text-text" : "border-line")}
             >
@@ -408,19 +413,19 @@ function GroupEditor({ form, onClose, project }: { form: GroupForm | null; onClo
             ))}
           </div>
         </div>
-        {group && <p className="text-xs text-faint">Deleting a group keeps its tasks: they only leave the folder.</p>}
+        {group && <p className="text-xs text-faint">{tr("Deleting a group keeps its tasks: they only leave the folder.")}</p>}
         <div className="flex items-center gap-2">
           {group && (
             <Button type="button" variant="danger" onClick={remove}>
-              Delete group
+              {tr("Delete group")}
             </Button>
           )}
           <div className="ml-auto flex gap-2">
             <Button type="button" variant="ghost" onClick={onClose}>
-              Cancel
+              {tr("Cancel")}
             </Button>
             <Button type="submit" variant="primary" disabled={!name.trim()}>
-              {id ? "Save group" : "Create group"}
+              {id ? tr("Save group") : tr("Create group")}
             </Button>
           </div>
         </div>
@@ -484,11 +489,11 @@ function FolderHead({ group, count, open, target, onToggle, onAdd, onEdit }: { g
       {/* The actions lie over the end of the row, so the name keeps its full width in a narrow column. */}
       <span className="absolute inset-y-0 right-1 hidden items-center rounded-r-xl bg-raised pl-1 group-hover/folder:flex group-focus-within/folder:flex">
         {onAdd && (
-          <IconButton label="Add a task to this group" className="size-6" onClick={action(onAdd)}>
+          <IconButton label={tr("Add a task to this group")} className="size-6" onClick={action(onAdd)}>
             <Plus size={13} />
           </IconButton>
         )}
-        <IconButton label="Edit group" className="size-6" onClick={action(onEdit)}>
+        <IconButton label={tr("Edit group")} className="size-6" onClick={action(onEdit)}>
           <Pencil size={12} />
         </IconButton>
       </span>
@@ -571,8 +576,8 @@ function SidebarDropZones() {
       transition={{ duration: 0.15 }}
       className="absolute inset-0 flex flex-col gap-2 bg-panel p-2"
     >
-      <DropZone id={ZONE_ARCHIVE} icon={<Archive size={20} />} label="Archive" hint="Drop here to archive the task" color="var(--muted)" />
-      <DropZone id={ZONE_DELETE} icon={<Trash2 size={20} />} label="Delete" hint="Drop here to delete — you will be asked to confirm" color="var(--p1)" />
+      <DropZone id={ZONE_ARCHIVE} icon={<Archive size={20} />} label={tr("Archive")} hint={tr("Drop here to archive the task")} color="var(--muted)" />
+      <DropZone id={ZONE_DELETE} icon={<Trash2 size={20} />} label={tr("Delete")} hint={tr("Drop here to delete — you will be asked to confirm")} color="var(--p1)" />
     </motion.div>,
     host,
   );
@@ -717,7 +722,7 @@ function Board({ tasks, columns, folders, groupOf, onEditGroup, onNewGroup, proj
     try {
       if (remove) await api.remove(id);
       else await api.update(id, { status: "archived" });
-      toast(remove ? `Deleted: ${name} — moved to Archive/Deleted` : `Archived: ${name}`, "ok");
+      toast(remove ? tr("Deleted: {name} — moved to Archive/Deleted", { name }) : tr("Archived: {name}", { name }), "ok");
     } catch (err) {
       toast(errorText(err), "error");
     }
@@ -743,7 +748,7 @@ function Board({ tasks, columns, folders, groupOf, onEditGroup, onNewGroup, proj
     );
     try {
       await Promise.all([...writes].map(([x, changes]) => api.update(x, changes)));
-      if (to === "done" && str(moved, "status") !== "done") toast(`Done: ${title(moved)}`, "ok");
+      if (to === "done" && str(moved, "status") !== "done") toast(tr("Done: {title}", { title: title(moved) }), "ok");
     } catch (err) {
       toast(errorText(err), "error");
     }
@@ -786,7 +791,7 @@ function Board({ tasks, columns, folders, groupOf, onEditGroup, onNewGroup, proj
     );
     try {
       await api.moveGroup(folder.group, folder.status, to);
-      if (moved.length) toast(`Moved to ${statusLabel[to]}: ${plural(moved.length, "task")}`, "ok");
+      if (moved.length) toast(tr("Moved to {status}: {count}", { status: statusLabel[to], count: plural(moved.length, "task") }), "ok");
     } catch (err) {
       toast(errorText(err), "error");
     }
@@ -970,17 +975,17 @@ function Board({ tasks, columns, folders, groupOf, onEditGroup, onNewGroup, proj
         })}
       </div>
       <AnimatePresence>{activeId && <SidebarDropZones />}</AnimatePresence>
-      <Modal open={!!deleting} onClose={() => setDeleting(null)} title="Delete this task?" width={440}>
+      <Modal open={!!deleting} onClose={() => setDeleting(null)} title={tr("Delete this task?")} width={440}>
         <p className="px-5 pt-2 text-sm text-muted">
-          <span className="text-text">{deleting?.title}</span> moves to <span className="font-mono text-text">Archive/Deleted/</span>, so you can restore it from there.
+          {tx("{title} moves to {folder}, so you can restore it from there.", { title: <span className="text-text">{deleting?.title}</span>, folder: <span className="font-mono text-text">Archive/Deleted/</span> })}
         </p>
         <div className="flex items-center justify-end gap-2 p-5">
           <SpaceHint action="delete" />
           <Button variant="ghost" onClick={() => setDeleting(null)}>
-            Keep task
+            {tr("Keep task")}
           </Button>
           <Button variant="danger" onClick={confirmDelete}>
-            Delete task
+            {tr("Delete task")}
           </Button>
         </div>
       </Modal>
@@ -1061,9 +1066,9 @@ function TiltCard({ x, y, lift, inFolder, children }: { x: MotionValue<number>; 
 const SCROLL_TOP = "pt-1";
 
 /** What the plus of a column can make. */
-const ADD_OPTIONS = [
-  { value: "task", label: <span className="flex items-center gap-2"><Plus size={14} className="text-muted" /> New task</span> },
-  { value: "group", label: <span className="flex items-center gap-2"><FolderIcon state="add" size={14} className="text-muted" /> New group</span> },
+const addOptions = () => [
+  { value: "task", label: <span className="flex items-center gap-2"><Plus size={14} className="text-muted" />{" "}{tr("New task")}</span> },
+  { value: "group", label: <span className="flex items-center gap-2"><FolderIcon state="add" size={14} className="text-muted" />{" "}{tr("New group")}</span> },
 ];
 
 function Column({ status, count, children, onAddTask, onAddGroup, highlight }: { status: string; count: number; children: ReactNode; onAddTask: () => void; onAddGroup: () => void; highlight: boolean }) {
@@ -1078,18 +1083,18 @@ function Column({ status, count, children, onAddTask, onAddGroup, highlight }: {
       )}
     >
       <div className="flex items-center gap-2 px-3.5 pt-3 pb-1">
-        <span className="size-2 rounded-full" style={{ background: statusColor[status] }} />
-        <span className="text-sm font-semibold">{statusLabel[status]}</span>
+        <span className="size-2 shrink-0 rounded-full" style={{ background: statusColor[status] }} />
+        <span className="min-w-0 truncate text-sm font-semibold">{statusLabel[status]}</span>
         <span className="text-xs tabular text-faint">{count}</span>
         {/* The plus asks what to add: a task, or a group (a folder) that starts in this column. */}
         <Select
           value=""
           align="right"
           className="ml-auto"
-          options={ADD_OPTIONS}
+          options={addOptions()}
           onChange={(what) => (what === "group" ? onAddGroup() : onAddTask())}
           trigger={
-            <span data-tip={`Add to ${statusLabel[status]}`} aria-label={`Add to ${statusLabel[status]}`} className="grid size-6 place-items-center rounded-md text-muted transition-colors hover:bg-hover hover:text-text">
+            <span data-tip={tr("Add to {status}", { status: statusLabel[status] })} aria-label={tr("Add to {status}", { status: statusLabel[status] })} className="grid size-6 place-items-center rounded-md text-muted transition-colors hover:bg-hover hover:text-text">
               <Plus size={14} />
             </span>
           }
@@ -1282,7 +1287,7 @@ function ListView({ tasks, folders, groupOf, onEditGroup, projectName, showProje
           </button>
           {list(t, "tags").length > 0 && <span className="ml-2 text-xs text-faint">{list(t, "tags").map((x) => `#${x}`).join(" ")}</span>}
         </td>
-        {showProject && <td className="px-3 py-2 text-xs text-muted">{t.project ? projectName.get(t.project) ?? t.project : "Global"}</td>}
+        {showProject && <td className="px-3 py-2 text-xs text-muted">{t.project ? projectName.get(t.project) ?? t.project : tr("Global")}</td>}
         <td className="px-3 py-1.5">
           <Select
             value={status}
@@ -1311,12 +1316,12 @@ function ListView({ tasks, folders, groupOf, onEditGroup, projectName, showProje
         <thead className="sticky top-0 z-10 bg-surface">
           <tr className="border-b border-line">
             <th className="w-2" />
-            {th("title", "Task")}
-            {showProject && <th className="px-3 py-2 text-left text-xs font-medium text-muted">Project</th>}
-            {th("status", "Status", "w-40")}
-            {th("priority", "Priority", "w-36")}
-            {th("due", "Due", "w-28")}
-            {th("updated", "Changed", "w-28")}
+            {th("title", tr("Task"))}
+            {showProject && <th className="px-3 py-2 text-left text-xs font-medium text-muted">{tr("Project")}</th>}
+            {th("status", tr("Status"), "w-40")}
+            {th("priority", tr("Priority"), "w-36")}
+            {th("due", tr("Due"), "w-28")}
+            {th("updated", tr("Changed"), "w-28")}
           </tr>
         </thead>
         <tbody>
@@ -1387,6 +1392,8 @@ function CalendarView({ tasks }: { tasks: RecordT[] }) {
     setCursor((c) => new Date(c.getFullYear(), c.getMonth() + n, 1));
   };
   const t0 = today();
+  // Monday to Sunday; 3 January 2000 was a Monday.
+  const weekdays = Array.from({ length: 7 }, (_, i) => new Date(2000, 0, 3 + i).toLocaleDateString(LOCALE, { weekday: "short" }));
 
   return (
     <DndContext
@@ -1405,20 +1412,20 @@ function CalendarView({ tasks }: { tasks: RecordT[] }) {
       <div className="flex h-full gap-4">
         <div className="flex min-w-0 flex-1 flex-col rounded-2xl border border-line bg-surface">
           <div className="flex items-center gap-2 px-4 py-3">
-            <h3 className="display text-md font-semibold w-48">{cursor.toLocaleDateString(LOCALE, { month: "long", year: "numeric" })}</h3>
-            <IconButton label="Previous month" onClick={() => move(-1)}>
+            <h3 className="display text-md font-semibold w-48">{capital(cursor.toLocaleDateString(LOCALE, { month: "long", year: "numeric" }))}</h3>
+            <IconButton label={tr("Previous month")} onClick={() => move(-1)}>
               <ChevronLeft size={16} />
             </IconButton>
-            <IconButton label="Next month" onClick={() => move(1)}>
+            <IconButton label={tr("Next month")} onClick={() => move(1)}>
               <ChevronRight size={16} />
             </IconButton>
             <Button size="sm" variant="ghost" onClick={() => setCursor(new Date(new Date().getFullYear(), new Date().getMonth(), 1))}>
-              Today
+              {tr("Today")}
             </Button>
-            <span className="ml-auto text-xs text-faint">Drag a task onto a day to set its due date</span>
+            <span className="ml-auto text-xs text-faint">{tr("Drag a task onto a day to set its due date")}</span>
           </div>
           <div className="grid grid-cols-7 border-y border-line text-xs text-faint">
-            {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => (
+            {weekdays.map((d) => (
               <div key={d} className="px-2 py-1.5">
                 {d}
               </div>
@@ -1442,7 +1449,7 @@ function CalendarView({ tasks }: { tasks: RecordT[] }) {
                       {(byDay.get(key) ?? []).slice(0, 4).map((t) => (
                         <CalTask key={t.id} t={t} onOpen={() => edit(t.id)} />
                       ))}
-                      {(byDay.get(key)?.length ?? 0) > 4 && <div className="px-1 text-2xs text-faint">+{byDay.get(key)!.length - 4} more</div>}
+                      {(byDay.get(key)?.length ?? 0) > 4 && <div className="px-1 text-2xs text-faint">{tx("+{n} more", { n: byDay.get(key)!.length - 4 })}</div>}
                     </DayCell>
                   );
                 })}
@@ -1513,7 +1520,7 @@ function Unscheduled({ tasks, onOpen }: { tasks: RecordT[]; onOpen: (id: string)
   return (
     <div ref={setNodeRef} className={clsx("flex w-64 shrink-0 flex-col rounded-2xl border bg-panel", isOver ? "border-accent" : "border-line-soft")}>
       <div className="px-3.5 pt-3 pb-1 text-sm font-semibold">
-        No due date <span className="text-xs font-normal text-faint">{tasks.length}</span>
+        {tr("No due date")}{" "}<span className="text-xs font-normal text-faint">{tasks.length}</span>
       </div>
       <div data-flip-scope className={clsx("flex-1 space-y-0.5 overflow-y-auto px-2 pb-2", SCROLL_TOP)}>
         {tasks.map((t) => (

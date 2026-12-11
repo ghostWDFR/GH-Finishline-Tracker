@@ -5,11 +5,12 @@ import clsx from "clsx";
 import { CreditCard, Plus, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { api, errorText, type RecordT, type SubSpending, type SubSummary } from "../lib/api";
-import { BILLING, list, money, num, plural, relDay, shortDate, statusColor, statusLabel, str, SUB_STATUSES, title, today } from "../lib/meta";
+import { BILLING, billingLabel, list, money, num, relDay, shortDate, statusColor, statusLabel, str, SUB_STATUSES, title, today } from "../lib/meta";
 import { useRecords, useStore } from "../lib/store";
 import { Button, Chip, Empty, IconButton, Label, Modal, PageHeader, Panel, Segmented, Select } from "../components/ui";
 import { DatePicker } from "../components/DatePicker";
 import { ChartToggle, MonthChart, PeriodFields, PeriodPresets, useChartStyle, usePeriod } from "../components/MonthChart";
+import { plural, tr, tx } from "../lib/i18n";
 
 const PALETTE = ["var(--accent)", "var(--p3)", "var(--ok)", "var(--violet)", "var(--orange)", "var(--p1)", "var(--muted)"];
 
@@ -41,42 +42,42 @@ export function Subscriptions() {
   return (
     <div className="flex h-full flex-col">
       <PageHeader
-        title="Subscriptions"
-        subtitle="Recurring tools and services. Costs in different currencies are only combined with your own exchange rates."
+        title={tr("Subscriptions")}
+        subtitle={tr("Recurring tools and services. Costs in different currencies are only combined with your own exchange rates.")}
         actions={
           <>
-            <AnonSection section="subscriptions" label="Subscriptions" />
-            <Button onClick={() => setRates(true)}>Exchange rates</Button>
+            <AnonSection section="subscriptions" label={tr("Subscriptions")} />
+            <Button onClick={() => setRates(true)}>{tr("Exchange rates")}</Button>
             <Button variant="primary" icon={<Plus size={15} />} onClick={() => setEditing("new")}>
-              Add subscription
+              {tr("Add subscription")}
             </Button>
           </>
         }
       />
       <div className="min-h-0 flex-1 overflow-y-auto px-8 pb-8">
         {subs.length === 0 ? (
-          <Empty icon={<CreditCard size={20} />} title="No subscriptions tracked" action={<Button variant="primary" onClick={() => setEditing("new")}>Add your first subscription</Button>}>
-            Each subscription is a Markdown file in Subscriptions/. Track price, billing period and next payment date.
+          <Empty icon={<CreditCard size={20} />} title={tr("No subscriptions tracked")} action={<Button variant="primary" onClick={() => setEditing("new")}>{tr("Add your first subscription")}</Button>}>
+            {tr("Each subscription is a Markdown file in Subscriptions/. Track price, billing period and next payment date.")}
           </Empty>
         ) : (
           <div className={clsx("grid grid-cols-[minmax(0,1fr)_340px] gap-5 max-[1200px]:grid-cols-1", anonCls(anon.section("subscriptions")))}>
             <div className="space-y-5">
               <div className="grid grid-cols-3 gap-4">
-                <Figure label="Per month" value={main ? money(main.monthly, (main as { currency: string }).currency) : "—"} />
-                <Figure label="Per year" value={main ? money(main.yearly, (main as { currency: string }).currency) : "—"} />
-                <Figure label="Active" value={String(summary?.active_count ?? 0)} sub={summary?.missing_rates.length ? `No rate for ${summary.missing_rates.join(", ")}` : `Totals in ${base}`} warn={!!summary?.missing_rates.length} />
+                <Figure label={tr("Per month")} value={main ? money(main.monthly, (main as { currency: string }).currency) : "—"} />
+                <Figure label={tr("Per year")} value={main ? money(main.yearly, (main as { currency: string }).currency) : "—"} />
+                <Figure label={tr("Active##several")} value={String(summary?.active_count ?? 0)} sub={summary?.missing_rates.length ? tr("No rate for {rates}", { rates: summary.missing_rates.join(", ") }) : tr("Totals in {base}", { base })} warn={!!summary?.missing_rates.length} />
               </div>
               <Spending subs={subs} snap={snap} />
               <Panel
-                title="All subscriptions"
+                title={tr("All subscriptions")}
                 action={
                   <Segmented
                     size="sm"
                     value={filter}
                     onChange={setFilter}
                     options={[
-                      { value: "active", label: "Active" },
-                      { value: "all", label: "All" },
+                      { value: "active", label: tr("Active##several") },
+                      { value: "all", label: tr("All") },
                     ]}
                   />
                 }
@@ -102,10 +103,10 @@ export function Subscriptions() {
                         </span>
                         <span className="text-right text-sm tabular">
                           {money(num(s, "price"), str(s, "currency") || "USD")}
-                          <span className="block text-xs text-faint">{str(s, "billing_period") || "monthly"}</span>
+                          <span className="block text-xs text-faint">{billingLabel[str(s, "billing_period") || "monthly"] ?? str(s, "billing_period")}</span>
                         </span>
                         <span className="text-right text-sm tabular text-muted">
-                          {s.computed.monthly != null ? `${money(s.computed.monthly as number, str(s, "currency") || "USD")}/mo` : "—"}
+                          {s.computed.monthly != null ? tr("{money}/mo", { money: money(s.computed.monthly as number, str(s, "currency") || "USD") }) : "—"}
                         </span>
                         <span className="text-right text-xs">
                           {status !== "active" ? (
@@ -113,10 +114,10 @@ export function Subscriptions() {
                           ) : days != null ? (
                             <span className={clsx("tabular", days <= 3 ? "text-orange" : "text-muted")}>
                               {relDay(s.computed.next_due as string)}
-                              {!!s.computed.next_payment_stale && <span className="block text-2xs text-faint">date rolled forward</span>}
+                              {!!s.computed.next_payment_stale && <span className="block text-2xs text-faint">{tr("date rolled forward")}</span>}
                             </span>
                           ) : (
-                            <span className="text-faint">no date</span>
+                            <span className="text-faint">{tr("no date")}</span>
                           )}
                         </span>
                       </motion.button>
@@ -128,7 +129,7 @@ export function Subscriptions() {
             <div className="space-y-5">
               {summary && <CategoryChart summary={summary} />}
               {summary && summary.upcoming.length > 0 && (
-                <Panel title="Next 31 days">
+                <Panel title={tr("Next 31 days")}>
                   <ol className="relative mx-5 mb-5 space-y-3 border-l border-line pl-4">
                     {summary.upcoming.map((u) => (
                       <li key={u.id} className={clsx("relative", anonCls(subHidden(subs.find((x) => x.id === u.id))))}>
@@ -158,11 +159,11 @@ export function Subscriptions() {
 /** "since Mar 2025 · $240 paid" — when the subscription ran and what it has cost so far. */
 function lifetime(s: RecordT): string {
   const start = s.computed.started as string | undefined;
-  if (!start) return "start date unknown";
+  if (!start) return tr("start date unknown");
   const end = str(s, "cancelled_on").slice(0, 10);
-  const span = end && end <= today() ? `${shortDate(start)} – ${shortDate(end)}` : `since ${s.computed.start_estimated ? "about " : ""}${shortDate(start)}`;
+  const span = end && end <= today() ? `${shortDate(start)} – ${shortDate(end)}` : tr(s.computed.start_estimated ? "since about {date}" : "since {date}", { date: shortDate(start) });
   const paid = s.computed.paid_total as number | undefined;
-  return paid ? `${span} · ${money(paid, str(s, "currency") || "USD")} paid` : span;
+  return paid ? tr("{span} · {money} paid", { span, money: money(paid, str(s, "currency") || "USD") }) : span;
 }
 
 /** What was actually paid in a chosen period: totals, months, and each subscription. */
@@ -179,7 +180,7 @@ function Spending({ subs, snap }: { subs: RecordT[]; snap: unknown }) {
 
   useEffect(() => {
     if (!range) {
-      setError("The first month is later than the last one. Swap them.");
+      setError(tr("The first month is later than the last one. Swap them."));
       return;
     }
     let alive = true;
@@ -202,7 +203,7 @@ function Spending({ subs, snap }: { subs: RecordT[]; snap: unknown }) {
 
   return (
     <Panel
-      title="Spending"
+      title={tr("Spending")}
       action={
         <div className="flex items-center gap-2">
           <ChartToggle value={chart} onChange={setChart} />
@@ -214,15 +215,15 @@ function Spending({ subs, snap }: { subs: RecordT[]; snap: unknown }) {
         <div className="flex flex-wrap items-end gap-3">
           <PeriodFields period={period} />
           <div className="ml-auto text-right">
-            <div className="text-xs text-muted">Spent in this period</div>
+            <div className="text-xs text-muted">{tr("Spent in this period")}</div>
             <div className="display text-xl font-semibold tabular">{main ? money(main.spent, cur) : "—"}</div>
-            {!!main?.planned && <div className="text-xs text-faint tabular">+ {money(main.planned, cur)} still to come</div>}
+            {!!main?.planned && <div className="text-xs text-faint tabular">{tx("+ {money} still to come", { money: money(main.planned, cur) })}</div>}
           </div>
         </div>
         {error && <p className="text-sm text-p1">{error}</p>}
         {data && !data.total && data.by_currency.length > 1 && (
           <p className="text-xs text-orange">
-            {data.by_currency.map((c) => money(c.spent, c.currency)).join(" + ")} — add an exchange rate for {data.missing_rates.join(", ")} to see one total. The chart shows {cur} only.
+            {tr("{sums} — add an exchange rate for {rates} to see one total. The chart shows {currency} only.", { sums: data.by_currency.map((c) => money(c.spent, c.currency)).join(" + "), rates: data.missing_rates.join(", "), currency: cur })}
           </p>
         )}
         <MonthChart months={months} cur={cur} chart={chart} />
@@ -233,7 +234,7 @@ function Spending({ subs, snap }: { subs: RecordT[]; snap: unknown }) {
                 <span className="min-w-0">
                   <span className="block truncate">{s.name}</span>
                   <span className="block truncate text-xs text-faint">
-                    {[s.category, s.first && s.last ? (s.first === s.last ? shortDate(s.first) : `${shortDate(s.first)} – ${shortDate(s.last)}`) : null, s.start_estimated ? "start date estimated" : null].filter(Boolean).join(" · ")}
+                    {[s.category, s.first && s.last ? (s.first === s.last ? shortDate(s.first) : `${shortDate(s.first)} – ${shortDate(s.last)}`) : null, s.start_estimated ? tr("start date estimated") : null].filter(Boolean).join(" · ")}
                   </span>
                 </span>
                 <span className="text-right text-xs text-muted tabular">{plural(s.payments, "payment")}</span>
@@ -245,11 +246,11 @@ function Spending({ subs, snap }: { subs: RecordT[]; snap: unknown }) {
             ))}
           </div>
         ) : (
-          data && <p className="text-sm text-muted">No payments in this period.</p>
+          data && <p className="text-sm text-muted">{tr("No payments in this period.")}</p>
         )}
         {data && data.by_category.length > 1 && (
           <div>
-            <div className="mb-2 text-xs font-medium text-muted">By category</div>
+            <div className="mb-2 text-xs font-medium text-muted">{tr("By category")}</div>
             <div className="space-y-2">
               {[...data.by_category]
                 .map((c) => ({ ...c, size: c.total?.spent ?? c.amounts.reduce((a, b) => a + b.spent, 0) }))
@@ -270,7 +271,7 @@ function Spending({ subs, snap }: { subs: RecordT[]; snap: unknown }) {
         )}
         {data && data.unknown_start.length > 0 && (
           <div className="rounded-xl border border-line-soft p-3">
-            <p className="text-xs text-orange">Not counted — the start date is unknown. Set it to include these subscriptions:</p>
+            <p className="text-xs text-orange">{tr("Not counted — the start date is unknown. Set it to include these subscriptions:")}</p>
             <div className="mt-2 space-y-2">
               {data.unknown_start.map((u) => (
                 <SetStart key={u.id} id={u.id} name={u.name} />
@@ -291,12 +292,12 @@ function SetStart({ id, name }: { id: string; name: string }) {
     <div className="grid grid-cols-[minmax(0,1fr)_180px] items-center gap-3 text-sm">
       <span className="truncate">{name}</span>
       <DatePicker
-        placeholder="Set start date"
+        placeholder={tr("Set start date")}
         value=""
         max={today()}
         onChange={async (v) => {
           if (!v) return;
-          if (await patch(id, { started: v })) toast(`${name} starts ${shortDate(v)}`, "ok");
+          if (await patch(id, { started: v })) toast(tr("{name} starts {date}", { name, date: shortDate(v) }), "ok");
         }}
       />
     </div>
@@ -319,7 +320,7 @@ function CategoryChart({ summary }: { summary: SubSummary }) {
   const max = Math.max(1, ...rows.map((r) => r.monthly));
   rows.sort((a, b) => b.monthly - a.monthly);
   return (
-    <Panel title="Monthly by category">
+    <Panel title={tr("Monthly by category")}>
       <div className="space-y-2.5 px-5 pb-5">
         {rows.map((r, i) => (
           <div key={r.category + r.currency}>
@@ -404,20 +405,20 @@ function SubEditor({ rec, onClose }: { rec: RecordT | "new" | null; onClose: () 
       if (f.cancelled_on) fields.cancelled_on = f.cancelled_on;
       const created = await createRecord("subscription", fields);
       if (!created) return;
-      toast(`Added ${title(created)}`, "ok");
+      toast(tr("Added {title}", { title: title(created) }), "ok");
     } else if (r) {
       if (f.started !== str(r, "started").slice(0, 10)) fields.started = f.started || null;
       if (f.cancelled_on !== str(r, "cancelled_on").slice(0, 10)) fields.cancelled_on = f.cancelled_on || null;
       // Price history is appended by the app when the price changes.
       const saved = await patch(r.id, fields);
       if (!saved) return;
-      toast("Subscription saved", "ok");
+      toast(tr("Subscription saved"), "ok");
     }
     onClose();
   };
 
   return (
-    <Modal open={!!rec} onClose={onClose} title={isNew ? "Add subscription" : `Edit ${f.name ?? ""}`} width={560}>
+    <Modal open={!!rec} onClose={onClose} title={isNew ? tr("Add subscription") : tr("Edit {title}", { title: f.name ?? "" })} width={560}>
       <form
         className="space-y-4 p-5"
         onSubmit={(e) => {
@@ -427,82 +428,82 @@ function SubEditor({ rec, onClose }: { rec: RecordT | "new" | null; onClose: () 
       >
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <Label>Name</Label>
-            <input autoFocus className="field" value={f.name ?? ""} onChange={(e) => set("name")(e.target.value)} placeholder="Service name" />
+            <Label>{tr("Name")}</Label>
+            <input autoFocus className="field" value={f.name ?? ""} onChange={(e) => set("name")(e.target.value)} placeholder={tr("Service name")} />
           </div>
           <div>
-            <Label>Provider</Label>
-            <input className="field" value={f.provider ?? ""} onChange={(e) => set("provider")(e.target.value)} placeholder="Company" />
+            <Label>{tr("Provider")}</Label>
+            <input className="field" value={f.provider ?? ""} onChange={(e) => set("provider")(e.target.value)} placeholder={tr("Company")} />
           </div>
         </div>
         <div className="grid grid-cols-[1fr_100px_1fr] gap-3">
           <div>
-            <Label>Price</Label>
+            <Label>{tr("Price")}</Label>
             <input className="field tabular" inputMode="decimal" value={f.price ?? ""} onChange={(e) => set("price")(e.target.value.replace(",", "."))} placeholder="20" />
           </div>
           <div>
-            <Label>Currency</Label>
+            <Label>{tr("Currency")}</Label>
             <input className="field uppercase" maxLength={3} value={f.currency ?? ""} onChange={(e) => set("currency")(e.target.value)} />
           </div>
           <div>
-            <Label>Billing</Label>
-            <Select value={f.billing_period ?? "monthly"} onChange={set("billing_period")} options={BILLING.map((b) => ({ value: b, label: b }))} />
+            <Label>{tr("Billing")}</Label>
+            <Select value={f.billing_period ?? "monthly"} onChange={set("billing_period")} options={BILLING.map((b) => ({ value: b, label: billingLabel[b] }))} />
           </div>
         </div>
         {f.billing_period === "custom" && (
           <div>
-            <Label>Every N days</Label>
+            <Label>{tr("Every N days")}</Label>
             <input className="field" value={f.billing_interval_days ?? ""} onChange={(e) => set("billing_interval_days")(e.target.value)} />
           </div>
         )}
         <div className="grid grid-cols-3 gap-3">
           <div>
-            <Label>Next payment</Label>
+            <Label>{tr("Next payment")}</Label>
             <DatePicker clearable value={f.next_payment ?? ""} onChange={set("next_payment")} />
           </div>
           <div>
-            <Label>Category</Label>
-            <input className="field" value={f.category ?? ""} onChange={(e) => set("category")(e.target.value)} placeholder="AI, Hosting…" />
+            <Label>{tr("Category")}</Label>
+            <input className="field" value={f.category ?? ""} onChange={(e) => set("category")(e.target.value)} placeholder={tr("AI, Hosting…")} />
           </div>
           <div>
-            <Label>Status</Label>
+            <Label>{tr("Status")}</Label>
             <Select value={f.status ?? "active"} onChange={set("status")} options={SUB_STATUSES.map((s) => ({ value: s, label: statusLabel[s], color: statusColor[s] }))} />
           </div>
         </div>
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <Label hint={!isNew && !f.started ? "needed for spending reports" : undefined}>Start date</Label>
+            <Label hint={!isNew && !f.started ? tr("needed for spending reports") : undefined}>{tr("Start date")}</Label>
             <DatePicker clearable value={f.started ?? ""} max={f.cancelled_on || undefined} onChange={set("started")} />
           </div>
           <div>
-            <Label hint={f.status === "cancelled" && !f.cancelled_on ? "today if left empty" : "optional"}>Cancellation date</Label>
+            <Label hint={f.status === "cancelled" && !f.cancelled_on ? tr("today if left empty") : tr("optional")}>{tr("Cancellation date")}</Label>
             <DatePicker clearable value={f.cancelled_on ?? ""} min={f.started || undefined} onChange={set("cancelled_on")} />
           </div>
         </div>
         <div>
-          <Label hint="no payments are counted inside these periods">Paused periods</Label>
+          <Label hint={tr("no payments are counted inside these periods")}>{tr("Paused periods")}</Label>
           <div className="space-y-2">
             {pauses.map((p, i) => (
               <div key={i} className="grid grid-cols-[1fr_1fr_auto] items-center gap-2">
-                <DatePicker placeholder="From" value={p.from} max={p.to || undefined} onChange={(v) => setPauses((x) => x.map((y, j) => (j === i ? { ...y, from: v } : y)))} />
-                <DatePicker clearable placeholder="Still paused" value={p.to} min={p.from || undefined} onChange={(v) => setPauses((x) => x.map((y, j) => (j === i ? { ...y, to: v } : y)))} />
-                <IconButton type="button" label="Remove this period" onClick={() => setPauses((x) => x.filter((_, j) => j !== i))}>
+                <DatePicker placeholder={tr("From")} value={p.from} max={p.to || undefined} onChange={(v) => setPauses((x) => x.map((y, j) => (j === i ? { ...y, from: v } : y)))} />
+                <DatePicker clearable placeholder={tr("Still paused")} value={p.to} min={p.from || undefined} onChange={(v) => setPauses((x) => x.map((y, j) => (j === i ? { ...y, to: v } : y)))} />
+                <IconButton type="button" label={tr("Remove this period")} onClick={() => setPauses((x) => x.filter((_, j) => j !== i))}>
                   <X size={14} />
                 </IconButton>
               </div>
             ))}
             <Button type="button" size="sm" variant="ghost" icon={<Plus size={13} />} onClick={() => setPauses((x) => [...x, { from: "", to: "" }])}>
-              Add a paused period
+              {tr("Add a paused period")}
             </Button>
           </div>
         </div>
         <div>
-          <Label hint="optional">Used by project</Label>
-          <Select value={f.project ?? ""} onChange={set("project")} options={[{ value: "", label: "Not tied to a project" }, ...projects.map((p) => ({ value: p.id, label: anonName(p) }))]} />
+          <Label hint={tr("optional")}>{tr("Used by project")}</Label>
+          <Select value={f.project ?? ""} onChange={set("project")} options={[{ value: "", label: tr("Not tied to a project") }, ...projects.map((p) => ({ value: p.id, label: anonName(p) }))]} />
         </div>
         {r && Array.isArray(r.fm.price_history) && (r.fm.price_history as unknown[]).length > 0 && (
           <div className="text-xs text-muted">
-            Price history:{" "}
+            {tr("Price history:")}{" "}
             {(r.fm.price_history as { date: string; price: number; previous?: number }[]).map((h) => `${h.date}: ${h.previous ?? "?"} → ${h.price}`).join(" · ")}
           </div>
         )}
@@ -516,22 +517,22 @@ function SubEditor({ rec, onClose }: { rec: RecordT | "new" | null; onClose: () 
                 try {
                   await api.remove(r.id);
                   await reload();
-                  toast("Subscription moved to Archive/Deleted", "ok");
+                  toast(tr("Subscription moved to Archive/Deleted"), "ok");
                   onClose();
                 } catch (e) {
                   toast(errorText(e), "error");
                 }
               }}
             >
-              Delete
+              {tr("Delete")}
             </Button>
           )}
           <div className="ml-auto flex gap-2">
             <Button type="button" variant="ghost" onClick={onClose}>
-              Cancel
+              {tr("Cancel")}
             </Button>
             <Button type="submit" variant="primary" disabled={!f.name?.trim() || !f.price}>
-              {isNew ? "Add subscription" : "Save changes"}
+              {isNew ? tr("Add subscription") : tr("Save changes")}
             </Button>
           </div>
         </div>
@@ -597,30 +598,30 @@ function RatesEditor({ open, onClose }: { open: boolean; onClose: () => void }) 
       if (historyEdited) changes.exchange_rate_history = history.length ? history : null;
       await api.updateConfig(changes);
       await reload();
-      toast(`Exchange rates saved — totals are shown in ${shown}`, "ok");
+      toast(tr("Exchange rates saved — totals are shown in {shown}", { shown }), "ok");
       onClose();
     } catch (e) {
       toast(errorText(e), "error");
     }
   };
   return (
-    <Modal open={open} onClose={onClose} title="Exchange rates" width={460}>
+    <Modal open={open} onClose={onClose} title={tr("Exchange rates")} width={460}>
       <div className="space-y-4 p-5">
         <p className="text-sm text-muted">
-          Rates you type here work offline. They are used to add up subscriptions in different currencies and to show totals in the currency you choose below.
+          {tr("Rates you type here work offline. They are used to add up subscriptions in different currencies and to show totals in the currency you choose below.")}
         </p>
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <Label>Base currency</Label>
+            <Label>{tr("Base currency")}</Label>
             <input className="field uppercase" maxLength={3} value={base} onChange={(e) => setBase(e.target.value)} />
           </div>
           <div>
-            <Label>Show totals in</Label>
+            <Label>{tr("Show totals in")}</Label>
             <Select value={shown} onChange={setShow} options={choices.map((c) => ({ value: c, label: c }))} />
           </div>
         </div>
         <div className="space-y-2">
-          <Label>Rates</Label>
+          <Label>{tr("Rates")}</Label>
           {rows.map((r, i) => {
             const n = Number(r.rate);
             const code = r.cur.trim().toUpperCase();
@@ -649,23 +650,23 @@ function RatesEditor({ open, onClose }: { open: boolean; onClose: () => void }) 
                     1 {code} = {tidy(1 / n)} {baseCode}
                   </div>
                 )}
-                {code === baseCode && <div className="mt-1 text-2xs text-orange">This is the base currency — it needs no rate.</div>}
+                {code === baseCode && <div className="mt-1 text-2xs text-orange">{tr("This is the base currency — it needs no rate.")}</div>}
               </div>
             );
           })}
         </div>
         {history.length > 0 && (
           <div>
-            <Label hint="payments before each date use the earlier rate">Earlier rates</Label>
+            <Label hint={tr("payments before each date use the earlier rate")}>{tr("Earlier rates")}</Label>
             <div className="space-y-1">
               {history.map((h, i) => (
                 <div key={i} className="flex items-center gap-2 text-xs text-muted tabular">
                   <span className="flex-1">
-                    Before {shortDate(h.date)}: 1 {baseCode} = {h.previous > 0 ? tidy(1 / h.previous) : "?"} {h.currency}
+                    {tr("Before {date}: {rate}", { date: shortDate(h.date), rate: `1 ${baseCode} = ${h.previous > 0 ? tidy(1 / h.previous) : "?"} ${h.currency}` })}
                   </span>
                   <IconButton
                     type="button"
-                    label="Forget this earlier rate"
+                    label={tr("Forget this earlier rate")}
                     className="size-6"
                     onClick={() => {
                       setHistory((x) => x.filter((_, j) => j !== i));
@@ -681,10 +682,10 @@ function RatesEditor({ open, onClose }: { open: boolean; onClose: () => void }) 
         )}
         <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={onClose}>
-            Cancel
+            {tr("Cancel")}
           </Button>
           <Button variant="primary" onClick={save}>
-            Save rates
+            {tr("Save rates")}
           </Button>
         </div>
       </div>

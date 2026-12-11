@@ -3,6 +3,7 @@
 use crate::mcp::{self, tools::norm_repo, Activity, Host};
 use crate::notice::Notices;
 use crate::reminders;
+use crate::i18n::Lang;
 use crate::settings::{self, Settings};
 use crate::workspace::Workspace;
 use anyhow::{anyhow, Result};
@@ -125,7 +126,7 @@ impl AppState {
     pub fn check_reminders(&self) {
         let options = {
             let s = self.settings.read();
-            reminders::Options { tasks: s.notify_tasks, payments: s.notify_payments, payment_days: i64::from(s.notify_payment_days), private: s.anonymous_mode }
+            reminders::Options { tasks: s.notify_tasks, payments: s.notify_payments, payment_days: i64::from(s.notify_payment_days), private: s.anonymous_mode, lang: Lang::of(&s.language) }
         };
         if !options.tasks && !options.payments {
             return;
@@ -224,8 +225,8 @@ impl Host for StateHost {
         if let Some(st) = self.0.upgrade() {
             let payload = serde_json::to_value(&a).unwrap_or(Value::Null);
             if a.ok && a.tool == "create_report" && st.settings.read().notify_reports && !st.window_in_front() {
-                let author = a.client.as_deref().unwrap_or("An agent");
-                st.notify("New report".into(), format!("{author} wrote a report. Open Reports to read it."), Some("reports"));
+                let lang = Lang::of(&st.settings.read().language);
+                st.notify(lang.new_report().into(), lang.report_written(a.client.as_deref()), Some("reports"));
             }
             {
                 let mut log = st.activity.lock();

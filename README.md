@@ -101,6 +101,11 @@ Sepia and Blossom.
   <img src="assets/themes.gif" width="900" alt="Switching between theme presets in settings">
 </p>
 
+### Five languages
+
+English, Russian, German, French and Spanish. Switch with the button in the title bar; the whole
+window changes at once. Your files and everything agents read stay as they are.
+
 ### Also included
 
 - **Repositories:** link local Git repositories to a project and see their status and history.
@@ -208,7 +213,8 @@ cd src-tauri && cargo test
 
 ```
 src/           React + TypeScript UI (Vite, Tailwind)
-  lib/         Tauri command wrappers, state store, themes
+  lib/         Tauri command wrappers, state store, themes, languages
+  locales/     translations of the interface
   components/  shell, UI primitives, editors
   views/       one file per screen
 src-tauri/     Rust core (Tauri 2)

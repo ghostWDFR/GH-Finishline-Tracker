@@ -5,11 +5,12 @@ import { AnimatePresence, motion } from "motion/react";
 import { CornerDownLeft, FileText, FolderKanban, ListTodo, CreditCard, Moon, Plus, Search } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { api, type SearchHit } from "../lib/api";
-import { title, str, statusColor } from "../lib/meta";
+import { title, str, statusColor, typeLabel } from "../lib/meta";
 import { nextTheme } from "../lib/themes";
 import { useRecords, useStore } from "../lib/store";
 import { useNav } from "./Shell";
 import { Dot, Kbd, spring } from "./ui";
+import { tr, tx } from "../lib/i18n";
 
 export function Palette() {
   const open = useStore((s) => s.paletteOpen);
@@ -73,34 +74,34 @@ export function Palette() {
             transition={spring}
             className="relative h-fit w-[640px] overflow-hidden rounded-2xl border border-line bg-surface shadow-[var(--shadow-pop)]"
           >
-            <Command label="Command palette" shouldFilter={false} loop onKeyDown={(e) => e.key === "Escape" && setOpen(false)}>
+            <Command label={tr("Command palette")} shouldFilter={false} loop onKeyDown={(e) => e.key === "Escape" && setOpen(false)}>
               <div className="flex items-center gap-3 border-b border-line px-4">
                 <Search size={17} className="text-muted" />
                 <Command.Input
                   autoFocus
                   value={q}
                   onValueChange={setQ}
-                  placeholder="Find a project, task, doc — or type a command"
+                  placeholder={tr("Find a project, task, doc — or type a command")}
                   className="h-13 flex-1 bg-transparent text-md outline-none focus-visible:outline-none placeholder:text-faint"
                 />
                 <Kbd>Esc</Kbd>
               </div>
               <Command.List className="max-h-[52vh] overflow-y-auto p-2 [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:pt-2 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:text-faint">
-                <Command.Empty className="px-3 py-8 text-center text-sm text-muted">Nothing matches “{q}”.</Command.Empty>
+                <Command.Empty className="px-3 py-8 text-center text-sm text-muted">{tx("Nothing matches “{q}”.", { q })}</Command.Empty>
                 {quick.length > 0 && (
-                  <Command.Group heading={q ? "Records" : "Jump to project"}>
+                  <Command.Group heading={q ? tr("Records") : tr("Jump to project")}>
                     {quick.map((r) => (
                       <Item key={r.id} value={`r-${r.id}`} onSelect={() => openRecord(r.id, r.type, r.project)}>
                         <span className="text-muted">{icon(r.type)}</span>
                         <span className={clsx("flex-1 truncate", anonCls(anon.rec(r)))}>{title(r)}</span>
                         {str(r, "status") && <Dot color={statusColor[str(r, "status")] ?? "var(--faint)"} />}
-                        <span className="text-xs text-faint">{r.type}</span>
+                        <span className="text-xs text-faint">{typeLabel[r.type] ?? r.type}</span>
                       </Item>
                     ))}
                   </Command.Group>
                 )}
                 {hits.length > 0 && (
-                  <Command.Group heading="Full-text matches">
+                  <Command.Group heading={tr("Full-text matches")}>
                     {hits
                       .filter((h) => !quick.some((r) => r.id === h.id))
                       .slice(0, 10)
@@ -111,22 +112,22 @@ export function Palette() {
                             <span className="block truncate">{h.title}</span>
                             {h.snippet && <span className="block truncate text-xs text-faint">{h.snippet}</span>}
                           </span>
-                          <span className="text-xs text-faint">{h.type}</span>
+                          <span className="text-xs text-faint">{typeLabel[h.type] ?? h.type}</span>
                         </Item>
                       ))}
                   </Command.Group>
                 )}
                 {!q && (
-                  <Command.Group heading="Actions">
+                  <Command.Group heading={tr("Actions")}>
                     <Item value="new-task" onSelect={() => (setOpen(false), openQuickTask())}>
-                      <Plus size={15} className="text-muted" /> <span className="flex-1">New task</span> <Kbd>Ctrl N</Kbd>
+                      <Plus size={15} className="text-muted" /> <span className="flex-1">{tr("New task")}</span> <Kbd>Ctrl N</Kbd>
                     </Item>
                     <Item value="theme" onSelect={() => (setOpen(false), setTheme(next.id))}>
-                      <Moon size={15} className="text-muted" /> <span className="flex-1">Switch theme to {next.label}</span>
+                      <Moon size={15} className="text-muted" /> <span className="flex-1">{tx("Switch theme to {label}", { label: tr(next.label) })}</span>
                     </Item>
                     {nav.map((n) => (
                       <Item key={n.view} value={`go-${n.view}`} onSelect={() => (setOpen(false), go({ view: n.view }))}>
-                        <span className="text-muted">{n.icon}</span> <span className="flex-1">Go to {n.label}</span> <Kbd>Ctrl {n.key}</Kbd>
+                        <span className="text-muted">{n.icon}</span> <span className="flex-1">{tx("Go to {label}", { label: tr(n.label) })}</span> <Kbd>Ctrl {n.key}</Kbd>
                       </Item>
                     ))}
                   </Command.Group>

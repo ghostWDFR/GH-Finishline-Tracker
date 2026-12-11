@@ -1,8 +1,12 @@
 import clsx from "clsx";
 import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import { useMemo, useState } from "react";
-import { LOCALE, plural } from "../lib/meta";
+
 import { IconButton } from "./ui";
+import { LOCALE, plural, tr, tx, type PluralKey } from "../lib/i18n";
+
+/** What is counted, and the text of a day without it: `{ one: "commit", none: tr("No commits") }`. */
+export type Noun = { one: PluralKey; none: string };
 
 /** Activity counts keyed by local day, `YYYY-MM-DD`. */
 export type DayCounts = Map<string, number>;
@@ -25,11 +29,11 @@ function level(count: number, max: number): number {
 
 const MIX = [0, 28, 50, 74, 100];
 
-function Cell({ date, count, max, color, noun, dim }: { date: Date; count: number; max: number; color: string; noun: [string, string]; dim?: boolean }) {
+function Cell({ date, count, max, color, noun, dim }: { date: Date; count: number; max: number; color: string; noun: Noun; dim?: boolean }) {
   const l = level(count, max);
   return (
     <span
-      data-tip={`${count === 0 ? `No ${noun[1]}` : plural(count, noun[0], noun[1])} · ${dayLabel(date)}`}
+      data-tip={`${count === 0 ? noun.none : plural(count, noun.one)} · ${dayLabel(date)}`}
       className={clsx("block aspect-square w-full rounded-[3px]", dim && "opacity-35")}
       style={{ background: l === 0 ? "var(--raised)" : `color-mix(in oklab, ${color} ${MIX[l]}%, var(--raised))` }}
     />
@@ -50,8 +54,7 @@ export function Heatmap({
 }: {
   title: string;
   counts: DayCounts;
-  /** Singular and plural of what is counted, e.g. ["commit", "commits"]. */
-  noun: [string, string];
+  noun: Noun;
   /** A design-token color, e.g. "var(--ok)". */
   color?: string;
   loading?: boolean;
@@ -103,21 +106,22 @@ export function Heatmap({
       weeks.push(week);
     }
     return { weeks, months, total, max };
-  }, [open, year, counts]);
+    // `LOCALE` changes with the language of the interface.
+  }, [open, year, counts, LOCALE]);
 
   return (
     <section className={clsx("rounded-2xl border border-line bg-surface shadow-[var(--shadow)]", open && "col-span-full", className)}>
       <button
         type="button"
         aria-expanded={open}
-        data-tip={open ? "Show the last 30 days" : "Show the whole year"}
+        data-tip={open ? tr("Show the last 30 days") : tr("Show the whole year")}
         onClick={() => setOpen((v) => !v)}
         className="block w-full rounded-2xl px-5 pt-3.5 pb-3 text-left hover:bg-hover/40"
       >
         <span className="flex items-center gap-3">
           <span className="text-sm font-semibold">{title}</span>
           <span className="text-xs text-muted tabular">
-            {loading ? "Loading…" : `${plural(last30.total, noun[0], noun[1])} in the last 30 days`}
+            {loading ? tr("Loading…") : tr("{count} in the last 30 days", { count: plural(last30.total, noun.one) })}
           </span>
           <ChevronDown size={15} className={clsx("ml-auto shrink-0 text-faint transition-transform duration-200", open && "rotate-180")} />
         </span>
@@ -133,22 +137,22 @@ export function Heatmap({
       {open && yearView && (
         <div className="px-5 pb-5">
           <div className="mb-3 flex items-center gap-1">
-            <IconButton label="Previous year" disabled={year <= firstYear} className="disabled:opacity-30" onClick={() => setYear((y) => y - 1)}>
+            <IconButton label={tr("Previous year")} disabled={year <= firstYear} className="disabled:opacity-30" onClick={() => setYear((y) => y - 1)}>
               <ChevronLeft size={15} />
             </IconButton>
             <span className="w-11 text-center text-sm font-medium tabular">{year}</span>
-            <IconButton label="Next year" disabled={year >= thisYear} className="disabled:opacity-30" onClick={() => setYear((y) => y + 1)}>
+            <IconButton label={tr("Next year")} disabled={year >= thisYear} className="disabled:opacity-30" onClick={() => setYear((y) => y + 1)}>
               <ChevronRight size={15} />
             </IconButton>
             <span className="ml-2 text-xs text-muted tabular">
-              {plural(yearView.total, noun[0], noun[1])} in {year}
+              {tx("{count} in {year}", { count: plural(yearView.total, noun.one), year })}
             </span>
             <span className="ml-auto flex items-center gap-1 text-[11px] text-faint">
-              Less
+              {tr("Less")}
               {MIX.map((m, i) => (
                 <span key={i} className="size-2.5 rounded-[3px]" style={{ background: m === 0 ? "var(--raised)" : `color-mix(in oklab, ${color} ${m}%, var(--raised))` }} />
               ))}
-              More
+              {tr("More")}
             </span>
           </div>
           <div className="max-w-[980px]">

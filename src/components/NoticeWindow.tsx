@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { api, type Notice } from "../lib/api";
 import { applyTheme } from "../lib/themes";
 import { Logo } from "./Shell";
+import { applyLanguage, tr } from "../lib/i18n";
 
 /** How long a notice stays on screen when nobody touches it. */
 const SHOWN_MS = 12_000;
@@ -18,7 +19,13 @@ export function NoticeWindow() {
 
   useEffect(() => {
     const load = () => api.notices().then(setNotices).catch(() => undefined);
-    api.appInfo().then((info) => applyTheme(info.settings.theme)).catch(() => undefined);
+    api
+      .appInfo()
+      .then(({ settings }) => {
+        applyTheme(settings.theme);
+        applyLanguage(settings.language);
+      })
+      .catch(() => undefined);
     load();
     const stop = listen("notice://changed", load);
     return () => {
@@ -60,7 +67,7 @@ function NoticeRow({ notice }: { notice: Notice }) {
         <div className="truncate text-xs text-muted">{notice.text}</div>
       </div>
       <button
-        aria-label="Close"
+        aria-label={tr("Close")}
         onClick={(e) => {
           e.stopPropagation();
           api.noticeDismiss(notice.id);

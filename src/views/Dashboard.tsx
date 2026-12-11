@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api, type RecordT, type SubSummary } from "../lib/api";
 import {
   complexityColor,
+  complexityLabel,
   daysBetween,
   effortLabel,
   isOpenTask,
@@ -22,12 +23,13 @@ import {
   str,
   title,
   today,
-  LOCALE, plural } from "../lib/meta";
+} from "../lib/meta";
 import { useRepoStatus } from "../lib/repos";
 import { anonCls, useAnon } from "../lib/anon";
 import { useRecords, useStore } from "../lib/store";
 import { Button, Chip, Dot, Empty, Panel } from "../components/ui";
 import { isBlockedTask, pickFocus, rankWork } from "../lib/focus";
+import { LOCALE, capital, plural, tr, tx } from "../lib/i18n";
 
 export function Dashboard() {
   const projects = useRecords("project");
@@ -50,11 +52,11 @@ export function Dashboard() {
   const dueToday = open.filter((t) => str(t, "due").slice(0, 10) === today());
   const blocked = open.filter((t) => str(t, "status") === "blocked");
 
-  const dateLine = new Date().toLocaleDateString(LOCALE, { weekday: "long", month: "long", day: "numeric" });
+  const dateLine = capital(new Date().toLocaleDateString(LOCALE, { weekday: "long", month: "long", day: "numeric" }));
   const summary = [
-    dueToday.length ? `${dueToday.length} due today` : null,
-    overdue.length ? `${overdue.length} overdue` : null,
-    blocked.length ? `${blocked.length} blocked` : null,
+    dueToday.length ? tr("{n} due today", { n: dueToday.length }) : null,
+    overdue.length ? tr("{n} overdue", { n: overdue.length }) : null,
+    blocked.length ? tr("{n} blocked", { n: blocked.length }) : null,
   ].filter(Boolean);
 
   return (
@@ -62,7 +64,7 @@ export function Dashboard() {
       <header className="px-8 pt-7 pb-2">
         <div className="text-sm text-muted">{dateLine}</div>
         <h1 className="display mt-0.5 text-xl font-semibold">
-          {summary.length ? summary.join(", ") : open.length ? `${plural(open.length, "open task")}, nothing urgent` : "A clean slate"}
+          {summary.length ? capital(summary.join(", ")) : open.length ? tr("{count}, nothing urgent", { count: plural(open.length, "open task") }) : tr("A clean slate")}
         </h1>
       </header>
 
@@ -98,14 +100,14 @@ function TodayCard({ projects, tasks }: { projects: RecordT[]; tasks: RecordT[] 
   const heading = (
     <div className="flex items-center gap-2 text-xs font-semibold text-accent">
       <Target size={14} />
-      What to do today
+      {tr("What to do today")}
     </div>
   );
   if (!focus)
     return (
       <Panel className="px-6 py-5">
         {heading}
-        <p className="mt-2 text-sm text-muted">No project is active. Set the status of one project to Active, and it appears here with one task to do.</p>
+        <p className="mt-2 text-sm text-muted">{tr("No project is active. Set the status of one project to Active, and it appears here with one task to do.")}</p>
       </Panel>
     );
 
@@ -134,11 +136,11 @@ function TodayCard({ projects, tasks }: { projects: RecordT[]; tasks: RecordT[] 
           <button className="display min-w-0 truncate text-lg font-semibold hover:text-accent" onClick={() => go({ view: "project", id: p.id })}>
             {title(p)}
           </button>
-          <span className="ml-auto shrink-0 text-xs tabular text-muted">{Math.max(0, Math.min(100, num(p, "progress")))}% done</span>
+          <span className="ml-auto shrink-0 text-xs tabular text-muted">{tx("{n}% done", { n: Math.max(0, Math.min(100, num(p, "progress"))) })}</span>
         </div>
         <div className="mt-1 flex items-start gap-2 text-sm text-muted">
           <Flag size={14} className="mt-0.5 shrink-0" />
-          <span className="min-w-0">{finish || "No finish line yet. Open the project and write what done means."}</span>
+          <span className="min-w-0">{finish || tr("No finish line yet. Open the project and write what done means.")}</span>
         </div>
 
         {task ? (
@@ -149,38 +151,38 @@ function TodayCard({ projects, tasks }: { projects: RecordT[]; tasks: RecordT[] 
                 <div className="truncate text-[15px] font-medium">{title(task)}</div>
                 <div className="mt-0.5 flex items-center gap-2 text-xs text-muted">
                   <span>{statusLabel[str(task, "status") || "todo"]}</span>
-                  {due && <span className={clsx("tabular", isOverdue(task) && "text-p1")}>due {relDay(due)}</span>}
+                  {due && <span className={clsx("tabular", isOverdue(task) && "text-p1")}>{tx("due {day}", { day: relDay(due) })}</span>}
                   {str(task, "estimate") && <span>{str(task, "estimate")}</span>}
                 </div>
               </div>
               <Button variant="primary" onClick={() => edit(task.id)}>
-                Open task
+                {tr("Open task")}
               </Button>
             </div>
             {clears.length > 0 && (
               <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-line-soft pt-2.5 text-xs text-muted">
                 <CornerDownRight size={13} className="shrink-0 text-ok" />
-                <span>Finishing it clears the block on</span>
+                <span>{tr("Finishing it clears the block on")}</span>
                 {clears.slice(0, 3).map(link)}
-                {clears.length > 3 && <span>and {clears.length - 3} more</span>}
+                {clears.length > 3 && <span>{tx("and {n} more", { n: clears.length - 3 })}</span>}
               </div>
             )}
           </div>
         ) : (
           <div className="mt-4 flex items-center gap-3 rounded-xl border border-dashed border-line px-4 py-3">
             <div className="min-w-0 flex-1 text-sm">
-              <div>No task of this project can be done right now.</div>
-              <div className="mt-0.5 truncate text-xs text-muted">{next ? `Next action: ${next}` : "Add the next small step as a task."}</div>
+              <div>{tr("No task of this project can be done right now.")}</div>
+              <div className="mt-0.5 truncate text-xs text-muted">{next ? tr("Next action: {next}", { next }) : tr("Add the next small step as a task.")}</div>
             </div>
             <Button icon={<Plus size={15} />} onClick={() => openQuickTask({ project: p.id, status: "todo" })}>
-              Add a task
+              {tr("Add a task")}
             </Button>
           </div>
         )}
 
         {shownBlockers.length > 0 && (
           <div className="mt-4">
-            <div className="text-xs font-medium text-muted">In the way</div>
+            <div className="text-xs font-medium text-muted">{tr("In the way")}</div>
             <ul className="mt-1.5 space-y-2">
               {shownBlockers.map((b, i) => (
                 <li key={b.task?.id ?? `own-${i}`} className="flex items-start gap-2 text-sm">
@@ -197,22 +199,22 @@ function TodayCard({ projects, tasks }: { projects: RecordT[]; tasks: RecordT[] 
                       <CornerDownRight size={13} className="shrink-0" />
                       {b.clearedBy.length > 0 ? (
                         <>
-                          <span>Cleared by</span>
+                          <span>{tr("Cleared by")}</span>
                           {b.clearedBy.slice(0, 3).map(link)}
                         </>
                       ) : b.task ? (
-                        <span>Nothing says what clears it. Open the task and add the tasks it depends on.</span>
+                        <span>{tr("Nothing says what clears it. Open the task and add the tasks it depends on.")}</span>
                       ) : next ? (
-                        <span>Next action: {next}</span>
+                        <span>{tx("Next action: {next}", { next })}</span>
                       ) : (
-                        <span>No next action is set for the project.</span>
+                        <span>{tr("No next action is set for the project.")}</span>
                       )}
                     </div>
                   </div>
                 </li>
               ))}
             </ul>
-            {blockers.length > shownBlockers.length && <div className="mt-2 text-xs text-faint">and {blockers.length - shownBlockers.length} more</div>}
+            {blockers.length > shownBlockers.length && <div className="mt-2 text-xs text-faint">{tx("and {n} more", { n: blockers.length - shownBlockers.length })}</div>}
           </div>
         )}
       </div>
@@ -235,8 +237,8 @@ function FinishLanes({ projects, tasks }: { projects: RecordT[]; tasks: RecordT[
     <Panel className="overflow-hidden">
       <div className="flex items-end justify-between px-6 pt-5">
         <div>
-          <h2 className="display text-lg font-semibold">Distance to the finish line</h2>
-          <p className="mt-0.5 text-sm text-muted">Each lane is a project. The marker is its progress toward the defined finish line.</p>
+          <h2 className="display text-lg font-semibold">{tr("Distance to the finish line")}</h2>
+          <p className="mt-0.5 text-sm text-muted">{tr("Each lane is a project. The marker is its progress toward the defined finish line.")}</p>
         </div>
         <div className={clsx("flex items-center gap-3 text-xs tabular", over ? "text-p1" : "text-muted")}>
           {over && <AlertTriangle size={14} />}
@@ -250,8 +252,8 @@ function FinishLanes({ projects, tasks }: { projects: RecordT[]; tasks: RecordT[
       </div>
 
       {projects.length === 0 ? (
-        <Empty title="No projects in play" action={<button className="text-sm text-accent" onClick={() => go({ view: "projects" })}>Create a project</button>}>
-          Add a project and set its progress, effort and finish line to see how close it is to done.
+        <Empty title={tr("No projects in play")} action={<button className="text-sm text-accent" onClick={() => go({ view: "projects" })}>{tr("Create a project")}</button>}>
+          {tr("Add a project and set its progress, effort and finish line to see how close it is to done.")}
         </Empty>
       ) : (
         <div className="relative mt-4 pb-3">
@@ -302,14 +304,14 @@ function Lane({ p, i, openTasks }: { p: RecordT; i: number; openTasks: number })
           <span className="display truncate text-[15px] font-semibold">{title(p)}</span>
           {status !== "active" && <span className="text-xs text-faint">{statusLabel[status] ?? status}</span>}
           {(status === "blocked" || str(p, "blockers")) && (
-            <span data-tip={hide ? undefined : str(p, "blockers") || "Blocked"} className="flex shrink-0 items-center gap-1 text-[10.5px] text-p1">
+            <span data-tip={hide ? undefined : str(p, "blockers") || tr("Blocked")} className="flex shrink-0 items-center gap-1 text-[10.5px] text-p1">
               <AlertTriangle size={11} />
-              blocker
+              {tr("blocker")}
             </span>
           )}
         </div>
         <div className="mt-0.5 truncate text-xs text-muted" data-tip={hide ? undefined : next}>
-          {next ? next : <span className="text-faint">No next action set</span>}
+          {next ? next : <span className="text-faint">{tr("No next action set")}</span>}
         </div>
       </div>
 
@@ -342,16 +344,16 @@ function Lane({ p, i, openTasks }: { p: RecordT; i: number; openTasks: number })
 
       <div className="flex items-center justify-end gap-3 pl-5 text-xs">
         <div className="text-right">
-          <div className="tabular text-[15px] font-semibold" data-tip="finish_score: higher = closer to a valuable finish">
+          <div className="tabular text-[15px] font-semibold" data-tip={tr("finish_score: higher = closer to a valuable finish")}>
             {score.toFixed(2)}
           </div>
-          <div className="text-faint">score</div>
+          <div className="text-faint">{tr("score")}</div>
         </div>
-        <div className="w-[84px] text-right" data-tip={openTasks ? plural(openTasks, "open task") : "No open tasks"}>
-          <div className="text-text">{effort === "unknown" ? "effort ?" : effortLabel[effort]}</div>
+        <div className="w-[84px] text-right" data-tip={openTasks ? plural(openTasks, "open task") : tr("No open tasks")}>
+          <div className="text-text">{effort === "unknown" ? tr("effort ?") : effortLabel[effort]}</div>
           <div className="flex items-center justify-end gap-1 text-faint">
             <span className="size-1.5 rounded-full" style={{ background: complexityColor[cx] }} />
-            {cx === "unknown" ? "complexity ?" : cx}
+            {cx === "unknown" ? tr("complexity ?") : complexityLabel[cx] ?? cx}
           </div>
         </div>
       </div>
@@ -371,9 +373,9 @@ function PriorityWork({ tasks, projects }: { tasks: RecordT[]; projects: RecordT
   const ranked = useMemo(() => rankWork(tasks, projects).slice(0, 9), [tasks, projects]);
 
   return (
-    <Panel title="Work that moves the finish line" action={<button className="text-xs text-muted hover:text-text" onClick={() => go({ view: "tasks" })}>All tasks</button>}>
+    <Panel title={tr("Work that moves the finish line")} action={<button className="text-xs text-muted hover:text-text" onClick={() => go({ view: "tasks" })}>{tr("All tasks")}</button>}>
       {ranked.length === 0 ? (
-        <p className="px-5 pb-5 text-sm text-muted">No open tasks. Add one with Ctrl N.</p>
+        <p className="px-5 pb-5 text-sm text-muted">{tr("No open tasks. Add one with Ctrl N.")}</p>
       ) : (
         <ul className="px-2 pb-2">
           {ranked.map((t, i) => {
@@ -385,8 +387,8 @@ function PriorityWork({ tasks, projects }: { tasks: RecordT[]; projects: RecordT
                 <button onClick={() => (go({ view: "tasks" }), edit(t.id))} className={clsx("flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left hover:bg-hover", anon.cls(t.project))}>
                   <span className="h-4 w-1 shrink-0 rounded-full" style={{ background: priorityColor[prio] }} data-tip={priorityLabel[prio]} />
                   <span className="min-w-0 flex-1 truncate text-sm">{title(t)}</span>
-                  {str(t, "status") === "in_progress" && <Chip color="var(--accent)">In progress</Chip>}
-                  {str(t, "status") === "blocked" ? <Chip color="var(--p1)">Blocked</Chip> : isBlockedTask(t, taskById) && <Chip color="var(--p1)">Waiting</Chip>}
+                  {str(t, "status") === "in_progress" && <Chip color="var(--accent)">{tr("In progress")}</Chip>}
+                  {str(t, "status") === "blocked" ? <Chip color="var(--p1)">{tr("Blocked")}</Chip> : isBlockedTask(t, taskById) && <Chip color="var(--p1)">{tr("Waiting")}</Chip>}
                   {p && <span className="max-w-[140px] truncate text-xs text-muted">{title(p)}</span>}
                   {due && <span className={clsx("w-20 text-right text-xs tabular", isOverdue(t) ? "text-p1" : "text-faint")}>{relDay(due)}</span>}
                 </button>
@@ -407,23 +409,23 @@ function MoneyCard({ subs }: { subs: SubSummary | null }) {
   if (!subs) return null;
   const main = subs.total ?? (subs.by_currency[0] ? { monthly: subs.by_currency[0].monthly, yearly: subs.by_currency[0].yearly, currency: subs.by_currency[0].currency } : null);
   return (
-    <Panel title="Recurring costs" action={<button className="text-xs text-muted hover:text-text" onClick={() => go({ view: "subscriptions" })}>Subscriptions</button>}>
+    <Panel title={tr("Recurring costs")} action={<button className="text-xs text-muted hover:text-text" onClick={() => go({ view: "subscriptions" })}>{tr("Subscriptions")}</button>}>
       <div className={clsx("px-5 pb-4", anonCls(anon.section("subscriptions")))}>
         {main ? (
           <>
             <div className="flex items-baseline gap-2">
               <span className="display text-2xl font-semibold tabular leading-none">{money(main.monthly, main.currency)}</span>
-              <span className="text-sm text-muted">per month</span>
+              <span className="text-sm text-muted">{tr("per month")}</span>
             </div>
-            <div className="mt-1 text-sm text-muted tabular">{money(main.yearly, main.currency)} per year · {subs.active_count} active</div>
+            <div className="mt-1 text-sm text-muted tabular">{tx("{money} per year · {n} active", { money: money(main.yearly, main.currency), n: subs.active_count })}</div>
             {!subs.total && subs.by_currency.length > 1 && (
               <div className="mt-2 text-xs text-orange">
-                Also {subs.by_currency.slice(1).map((c) => money(c.monthly, c.currency)).join(", ")} / month — add exchange rates to combine.
+                {tr("Also {sums} / month — add exchange rates to combine.", { sums: subs.by_currency.slice(1).map((c) => money(c.monthly, c.currency)).join(", ") })}
               </div>
             )}
           </>
         ) : (
-          <p className="text-sm text-muted">No active subscriptions yet.</p>
+          <p className="text-sm text-muted">{tr("No active subscriptions yet.")}</p>
         )}
         {subs.upcoming.length > 0 && (
           <ul className="mt-4 space-y-1.5">
@@ -447,9 +449,9 @@ function RepoPulse({ projects }: { projects: RecordT[] }) {
   const repos = projects.flatMap((p) => projectRepos(p).map((r) => ({ p, r }))).slice(0, 8);
   const anon = useAnon();
   return (
-    <Panel title="Repository pulse" action={<button className="text-xs text-muted hover:text-text" onClick={() => go({ view: "repositories" })}>Repositories</button>}>
+    <Panel title={tr("Repository pulse")} action={<button className="text-xs text-muted hover:text-text" onClick={() => go({ view: "repositories" })}>{tr("Repositories")}</button>}>
       {repos.length === 0 ? (
-        <p className="px-5 pb-5 text-sm text-muted">Link a local repository to a project to see its commits here.</p>
+        <p className="px-5 pb-5 text-sm text-muted">{tr("Link a local repository to a project to see its commits here.")}</p>
       ) : (
         <ul className="px-2 pb-2">
           {repos.map(({ p, r }) => (
@@ -473,7 +475,7 @@ function PulseRow({ name, path, onClick, hidden }: { name: string; path: string;
         <GitCommitHorizontal size={15} className={stale ? "text-orange" : "text-faint"} />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm">{name}</span>
-          <span className="block truncate text-xs text-faint">{status?.last_commit?.subject ?? (status && !status.exists ? "folder not found" : " ")}</span>
+          <span className="block truncate text-xs text-faint">{status?.last_commit?.subject ?? (status && !status.exists ? tr("folder not found") : " ")}</span>
         </span>
         <Spark value={c30} />
         <span className={clsx("w-20 shrink-0 whitespace-nowrap text-right text-xs tabular", stale ? "text-orange" : "text-muted")}>{last ? relDay(last) : "—"}</span>
@@ -486,7 +488,7 @@ function PulseRow({ name, path, onClick, hidden }: { name: string; path: string;
 function Spark({ value }: { value: number }) {
   const w = Math.min(40, Math.round(Math.sqrt(value) * 6));
   return (
-    <span className="flex w-14 items-center justify-end gap-1.5" data-tip={`${value} commits in 30 days`}>
+    <span className="flex w-14 items-center justify-end gap-1.5" data-tip={tr("{count} in 30 days", { count: plural(value, "commit") })}>
       <span className="h-1 rounded-full bg-ok/70" style={{ width: w }} />
       <span className="text-2xs tabular text-faint">{value}</span>
     </span>
@@ -503,11 +505,11 @@ function AgentFeed({ reports }: { reports: RecordT[] }) {
   const writes = activity.filter((a) => a.write && a.ok).slice(0, 3);
   const anon = useAnon();
   return (
-    <Panel title="From your agents" action={<button className="text-xs text-muted hover:text-text" onClick={() => go({ view: "reports" })}>Reports</button>}>
+    <Panel title={tr("From your agents")} action={<button className="text-xs text-muted hover:text-text" onClick={() => go({ view: "reports" })}>{tr("Reports")}</button>}>
       <div className="px-2 pb-2">
         {latest.length === 0 && writes.length === 0 && (
           <p className="px-3 pb-3 text-sm text-muted">
-            Connect Claude Code or Codex in <button className="text-accent" onClick={() => go({ view: "agents" })}>Agents</button>. Their reports and changes show up here.
+            {tx("Connect Claude Code or Codex in {link}. Their reports and changes show up here.", { link: <button className="text-accent" onClick={() => go({ view: "agents" })}>{tr("Agents")}</button> })}
           </p>
         )}
         {latest.map((r) => (

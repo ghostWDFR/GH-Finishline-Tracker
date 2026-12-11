@@ -3,20 +3,22 @@ import { CalendarDays, ChevronLeft, ChevronRight, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { LOCALE } from "../lib/meta";
+
 import { spring, useOutside } from "./ui";
+import { LOCALE, capital, tr } from "../lib/i18n";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 const isoDay = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const isoMonth = (y: number, m: number) => `${y}-${pad(m + 1)}`;
-const WEEKDAYS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
-const MONTHS = Array.from({ length: 12 }, (_, m) => new Date(2000, m, 1).toLocaleDateString(LOCALE, { month: "short" }));
+/** Monday to Sunday in two letters; 3 January 2000 was a Monday. */
+const weekdays = () => Array.from({ length: 7 }, (_, i) => new Date(2000, 0, 3 + i).toLocaleDateString(LOCALE, { weekday: "short" }).slice(0, 2));
+const months = () => Array.from({ length: 12 }, (_, m) => new Date(2000, m, 1).toLocaleDateString(LOCALE, { month: "short" }));
 
 function label(value: string, mode: "day" | "month"): string {
   const [y, m, d] = value.split("-").map(Number);
   if (!y || !m) return "";
   return mode === "month"
-    ? new Date(y, m - 1, 1).toLocaleDateString(LOCALE, { month: "long", year: "numeric" })
+    ? capital(new Date(y, m - 1, 1).toLocaleDateString(LOCALE, { month: "long", year: "numeric" }))
     : new Date(y, m - 1, d || 1).toLocaleDateString(LOCALE, { month: "short", day: "numeric", year: "numeric" });
 }
 
@@ -108,7 +110,7 @@ export function DatePicker({
         }}
         className={clsx("field flex items-center justify-between gap-2 text-left", className)}
       >
-        <span className={clsx("truncate tabular", !value && "text-faint")}>{value ? label(value, mode) : (placeholder ?? (mode === "month" ? "Choose a month" : "Choose a date"))}</span>
+        <span className={clsx("truncate tabular", !value && "text-faint")}>{value ? label(value, mode) : (placeholder ?? (mode === "month" ? tr("Choose a month") : tr("Choose a date")))}</span>
         <CalendarDays size={14} className="shrink-0 text-muted" />
       </button>
       {createPortal(
@@ -125,17 +127,17 @@ export function DatePicker({
               onClick={(e) => e.stopPropagation()}
             >
               <div className="mb-2 flex items-center gap-1">
-                <button type="button" aria-label={view === "days" ? "Previous month" : "Previous year"} className={nav} onClick={() => (view === "days" ? step(-1) : setYear((y) => y - 1))}>
+                <button type="button" aria-label={view === "days" ? tr("Previous month") : tr("Previous year")} className={nav} onClick={() => (view === "days" ? step(-1) : setYear((y) => y - 1))}>
                   <ChevronLeft size={15} />
                 </button>
                 {view === "days" ? (
-                  <button type="button" data-tip="Choose a month" className="flex-1 rounded-md py-1 text-center text-sm font-medium hover:bg-hover" onClick={() => setView("months")}>
-                    {first.toLocaleDateString(LOCALE, { month: "long", year: "numeric" })}
+                  <button type="button" data-tip={tr("Choose a month")} className="flex-1 rounded-md py-1 text-center text-sm font-medium hover:bg-hover" onClick={() => setView("months")}>
+                    {capital(first.toLocaleDateString(LOCALE, { month: "long", year: "numeric" }))}
                   </button>
                 ) : (
                   <span className="flex-1 py-1 text-center text-sm font-medium tabular">{year}</span>
                 )}
-                <button type="button" aria-label={view === "days" ? "Next month" : "Next year"} className={nav} onClick={() => (view === "days" ? step(1) : setYear((y) => y + 1))}>
+                <button type="button" aria-label={view === "days" ? tr("Next month") : tr("Next year")} className={nav} onClick={() => (view === "days" ? step(1) : setYear((y) => y + 1))}>
                   <ChevronRight size={15} />
                 </button>
               </div>
@@ -143,7 +145,7 @@ export function DatePicker({
               {view === "days" ? (
                 <>
                   <div className="grid grid-cols-7 text-center text-2xs text-faint">
-                    {WEEKDAYS.map((w) => (
+                    {weekdays().map((w) => (
                       <span key={w} className="py-1">
                         {w}
                       </span>
@@ -175,7 +177,7 @@ export function DatePicker({
                 </>
               ) : (
                 <div className="grid grid-cols-3 gap-1">
-                  {MONTHS.map((name, m) => {
+                  {months().map((name, m) => {
                     const v = isoMonth(year, m);
                     const ok = monthOk(v);
                     const selected = mode === "month" ? v === value : v === value.slice(0, 7);
@@ -206,16 +208,16 @@ export function DatePicker({
               <div className="mt-2 flex items-center justify-between border-t border-line-soft pt-2 text-xs">
                 {mode === "month" ? (
                   <button type="button" disabled={!monthOk(thisMonth)} className="rounded-md px-2 py-1 text-muted hover:bg-hover hover:text-text disabled:opacity-30" onClick={() => pick(thisMonth)}>
-                    This month
+                    {tr("This month")}
                   </button>
                 ) : (
                   <button type="button" disabled={!dayOk(todayIso)} className="rounded-md px-2 py-1 text-muted hover:bg-hover hover:text-text disabled:opacity-30" onClick={() => pick(todayIso)}>
-                    Today
+                    {tr("Today")}
                   </button>
                 )}
                 {clearable && value && (
                   <button type="button" className="flex items-center gap-1 rounded-md px-2 py-1 text-muted hover:bg-hover hover:text-text" onClick={() => pick("")}>
-                    <X size={12} /> Clear
+                    <X size={12} />{" "}{tr("Clear")}
                   </button>
                 )}
               </div>

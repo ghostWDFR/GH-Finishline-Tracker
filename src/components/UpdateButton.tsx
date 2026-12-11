@@ -2,6 +2,7 @@ import clsx from "clsx";
 import { Download, RefreshCw, RotateCw } from "lucide-react";
 import { useUpdate } from "../lib/update";
 import { Button, Modal } from "./ui";
+import { tr, tx } from "../lib/i18n";
 
 const megabytes = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 
@@ -26,28 +27,28 @@ export function UpdateButton() {
       <button
         className={clsx(PILL, PILL_HOVER)}
         onClick={download}
-        data-tip={release?.asset ? `Download version ${latest}${size ? ` (${megabytes(size)})` : ""}` : `Open the page of version ${latest}`}
+        data-tip={release?.asset ? `${tr("Download version {latest}", { latest })}${size ? ` (${megabytes(size)})` : ""}` : tr("Open the page of version {latest}", { latest })}
       >
         <Download size={14} />
-        Update to {latest}
+        {tx("Update to {latest}", { latest })}
       </button>
     );
   } else if (phase === "downloading") {
     button = (
-      <div className={PILL} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} aria-label={`Downloading version ${latest}`}>
+      <div className={PILL} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} aria-label={tr("Downloading version {latest}", { latest })}>
         <span
           className="absolute inset-y-0 left-0 bg-[color-mix(in_oklab,var(--ok)_30%,transparent)] transition-[width] duration-150"
           style={{ width: `${percent}%` }}
         />
         <Download size={14} className="relative" />
-        <span className="tabular relative">Downloading {percent}%</span>
+        <span className="tabular relative">{tx("Downloading {percent}%", { percent })}</span>
       </div>
     );
   } else if (phase === "ready") {
     button = (
-      <button className={clsx(PILL, PILL_HOVER)} onClick={() => setAsking(true)} data-tip={`Version ${latest} is downloaded`}>
+      <button className={clsx(PILL, PILL_HOVER)} onClick={() => setAsking(true)} data-tip={tr("Version {latest} is downloaded", { latest })}>
         <RotateCw size={14} />
-        Restart to update
+        {tr("Restart to update")}
       </button>
     );
   } else {
@@ -57,8 +58,8 @@ export function UpdateButton() {
         className="grid size-8 place-items-center rounded-md text-muted hover:bg-hover hover:text-text disabled:hover:bg-transparent"
         onClick={check}
         disabled={checking}
-        data-tip={checking ? "Checking for updates…" : "Check for updates"}
-        aria-label="Check for updates"
+        data-tip={checking ? tr("Checking for updates…") : tr("Check for updates")}
+        aria-label={tr("Check for updates")}
       >
         <RefreshCw size={15} className={clsx(checking && "motion-safe:animate-spin")} />
       </button>
@@ -68,15 +69,15 @@ export function UpdateButton() {
   return (
     <>
       {button}
-      <Modal open={asking} onClose={() => setAsking(false)} title={`Restart to finish updating to ${latest}?`} width={440}>
+      <Modal open={asking} onClose={() => setAsking(false)} title={tr("Restart to finish updating to {latest}?", { latest })} width={440}>
         <div className="space-y-4 p-5 pt-3">
           <p className="text-sm text-muted">
-            The new version is downloaded. The program closes and opens again as version {latest}. Your workspace files and settings stay as they are.
+            {tx("The new version is downloaded. The program closes and opens again as version {latest}. Your workspace files and settings stay as they are.", { latest })}
           </p>
           <div className="flex justify-end gap-2">
-            <Button onClick={() => setAsking(false)}>Later</Button>
+            <Button onClick={() => setAsking(false)}>{tr("Later")}</Button>
             <Button variant="primary" autoFocus onClick={install}>
-              Restart now
+              {tr("Restart now")}
             </Button>
           </div>
         </div>

@@ -8,6 +8,7 @@ import { normRepo, projectRepos, repoLabel } from "../lib/meta";
 import { useRecords, useStore } from "../lib/store";
 import { AgentLogsPanel } from "../components/AgentLogs";
 import { Button, Dot, Label, Modal, PageHeader, Panel, Segmented, SpaceHint, spring, useSpaceToConfirm } from "../components/ui";
+import { tr, tx, type TextKey } from "../lib/i18n";
 
 export function useCopy() {
   const [copied, setCopied] = useState<string | null>(null);
@@ -20,7 +21,7 @@ export function useCopy() {
   return { copied, copy };
 }
 
-export function CopyButton({ text, label = "Copy", primary }: { text: string; label?: string; primary?: boolean }) {
+export function CopyButton({ text, label = tr("Copy"), primary }: { text: string; label?: string; primary?: boolean }) {
   const { copied, copy } = useCopy();
   const done = copied === text;
   return (
@@ -28,7 +29,7 @@ export function CopyButton({ text, label = "Copy", primary }: { text: string; la
       <AnimatePresence mode="wait" initial={false}>
         <motion.span key={done ? "ok" : "copy"} initial={{ y: 6, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: -6, opacity: 0 }} transition={{ duration: 0.14 }} className="flex items-center gap-1.5">
           {done ? <Check size={14} /> : <Copy size={14} />}
-          {done ? "Copied" : label}
+          {done ? tr("Copied") : label}
         </motion.span>
       </AnimatePresence>
     </Button>
@@ -78,7 +79,7 @@ export function Agents() {
       const res = await api.mcpConfigure(enabled, p);
       await refreshInfo();
       if (res.error) toast(res.error, "error");
-      else toast(enabled ? `MCP server listening on port ${res.port}` : "MCP server stopped", "ok");
+      else toast(enabled ? tr("MCP server listening on port {port}", { port: res.port }) : tr("MCP server stopped"), "ok");
     } catch (e) {
       toast(errorText(e), "error");
     }
@@ -91,7 +92,7 @@ export function Agents() {
     try {
       await api.mcpNewToken();
       await refreshInfo();
-      toast("New access token created. Update the configuration of your clients.", "ok");
+      toast(tr("New access token created. Update the configuration of your clients."), "ok");
     } catch (e) {
       toast(errorText(e), "error");
     }
@@ -103,83 +104,83 @@ export function Agents() {
   const token = mcp?.token || "";
   const bearer = `Bearer ${token || "<token>"}`;
   const masked = token ? `${token.slice(0, 4)}${"•".repeat(12)}${token.slice(-4)}` : "";
-  const httpNote = (text: string) => (!token ? "Start the server first: that creates your access token." : !mcp?.running ? `${text} The server is off now: start it above.` : `${text} The token is drawn masked; Copy takes the whole text.`);
+  const httpNote = (text: string) => (!token ? tr("Start the server first: that creates your access token.") : !mcp?.running ? tr("{text} The server is off now: start it above.", { text }) : tr("{text} The token is drawn masked; Copy takes the whole text.", { text }));
 
   const snippets: Record<Client, Record<"http" | "stdio", { text: string; note: string }>> = {
     claude: {
-      http: { text: `claude mcp add --transport http --scope user finishline ${url} --header "Authorization: ${bearer}"`, note: httpNote("Run once in a terminal. Works while GH Finishline Tracker is open.") },
-      stdio: { text: `claude mcp add --scope user finishline -- "${exe}" --mcp-stdio`, note: "Claude Code starts the server itself; the app does not need to be open." },
+      http: { text: `claude mcp add --transport http --scope user finishline ${url} --header "Authorization: ${bearer}"`, note: httpNote(tr("Run once in a terminal. Works while GH Finishline Tracker is open.")) },
+      stdio: { text: `claude mcp add --scope user finishline -- "${exe}" --mcp-stdio`, note: tr("Claude Code starts the server itself; the app does not need to be open.") },
     },
     codex: {
-      http: { text: `# ~/.codex/config.toml\n[mcp_servers.finishline]\nurl = "${url}"\nhttp_headers = { "Authorization" = "${bearer}" }`, note: httpNote("Add to Codex's config.toml. Works while GH Finishline Tracker is open.") },
-      stdio: { text: `# ~/.codex/config.toml\n[mcp_servers.finishline]\ncommand = "${exe}"\nargs = ["--mcp-stdio"]`, note: "Codex starts the server itself; the app does not need to be open." },
+      http: { text: `# ~/.codex/config.toml\n[mcp_servers.finishline]\nurl = "${url}"\nhttp_headers = { "Authorization" = "${bearer}" }`, note: httpNote(tr("Add to Codex's config.toml. Works while GH Finishline Tracker is open.")) },
+      stdio: { text: `# ~/.codex/config.toml\n[mcp_servers.finishline]\ncommand = "${exe}"\nargs = ["--mcp-stdio"]`, note: tr("Codex starts the server itself; the app does not need to be open.") },
     },
     json: {
-      http: { text: JSON.stringify({ mcpServers: { finishline: { type: "http", url, headers: { Authorization: bearer } } } }, null, 2), note: httpNote("For .mcp.json or any client that accepts the standard JSON format.") },
-      stdio: { text: JSON.stringify({ mcpServers: { finishline: { command: exe, args: ["--mcp-stdio"] } } }, null, 2), note: "STDIO variant: the client launches GH Finishline Tracker in server mode." },
+      http: { text: JSON.stringify({ mcpServers: { finishline: { type: "http", url, headers: { Authorization: bearer } } } }, null, 2), note: httpNote(tr("For .mcp.json or any client that accepts the standard JSON format.")) },
+      stdio: { text: JSON.stringify({ mcpServers: { finishline: { command: exe, args: ["--mcp-stdio"] } } }, null, 2), note: tr("STDIO variant: the client launches GH Finishline Tracker in server mode.") },
     },
   };
   const sn = snippets[client][transport];
 
   const prompts = [
-    "Use the finishline MCP server. Review every active project: read its repository (read-only), update progress, next_action and last_reviewed, append a log entry, then write a priority review report.",
-    "Use finishline to find TODO/FIXME markers in my P1 project's repository and propose tasks for the important ones. Don't create duplicates.",
-    "Use finishline: which tasks look stale or duplicated? Write a report with confirmed findings and recommendations.",
+    tr("Use the finishline MCP server. Review every active project: read its repository (read-only), update progress, next_action and last_reviewed, append a log entry, then write a priority review report."),
+    tr("Use finishline to find TODO/FIXME markers in my P1 project's repository and propose tasks for the important ones. Don't create duplicates."),
+    tr("Use finishline: which tasks look stale or duplicated? Write a report with confirmed findings and recommendations."),
   ];
 
   return (
     <div className="h-full overflow-y-auto">
-      <PageHeader title="Agents" subtitle="Connect Claude Code, Codex or any MCP client. Agents edit workspace records and can only read the repositories you share." />
+      <PageHeader title={tr("Agents")} subtitle={tr("Connect Claude Code, Codex or any MCP client. Agents edit workspace records and can only read the repositories you share.")} />
       <div className="grid grid-cols-[minmax(0,1fr)_380px] gap-5 px-8 pb-10 max-[1250px]:grid-cols-1">
         <div className="space-y-5">
           {/* Address */}
           <section className="relative overflow-hidden rounded-2xl border border-line bg-surface p-6 shadow-[var(--shadow)]">
             <div className="flex items-center gap-2 text-sm">
               <Dot color={mcp?.running ? "var(--ok)" : mcp?.error ? "var(--p1)" : "var(--faint)"} pulse={mcp?.running} />
-              <span className={mcp?.running ? "text-ok" : "text-muted"}>{mcp?.running ? "HTTP server is running" : mcp?.error ? "HTTP server could not start" : "HTTP server is off"}</span>
-              <span className="ml-auto text-xs text-faint">Local only · 127.0.0.1 · access token · no account, no cloud</span>
+              <span className={mcp?.running ? "text-ok" : "text-muted"}>{mcp?.running ? tr("HTTP server is running") : mcp?.error ? tr("HTTP server could not start") : tr("HTTP server is off")}</span>
+              <span className="ml-auto text-xs text-faint">{tr("Local only · 127.0.0.1 · access token · no account, no cloud")}</span>
             </div>
             <div className="mt-4 flex items-center gap-3">
               <motion.div layout className="selectable min-w-0 flex-1 truncate rounded-xl border border-line bg-bg px-4 py-3 font-mono text-[17px] tracking-tight">
                 {url}
               </motion.div>
-              <CopyButton text={url} label="Copy address" primary />
+              <CopyButton text={url} label={tr("Copy address")} primary />
             </div>
-            {mcp?.error && <p className="mt-3 text-sm text-p1">{mcp.error}. Choose another port below.</p>}
+            {mcp?.error && <p className="mt-3 text-sm text-p1">{tx("{error}. Choose another port below.", { error: mcp.error })}</p>}
             {!mcp?.running && !mcp?.error && (
-              <p className="mt-3 text-sm text-muted">The server starts only when you start it. A client on this computer can use STDIO instead, which needs no server; see "Connect a client" below.</p>
+              <p className="mt-3 text-sm text-muted">{tr("The server starts only when you start it. A client on this computer can use STDIO instead, which needs no server; see \"Connect a client\" below.")}</p>
             )}
             {token && (
               <div className="mt-4 flex items-center gap-3">
                 <KeyRound size={15} className="shrink-0 text-muted" />
                 <div className="min-w-0 flex-1">
                   <div className="truncate font-mono text-sm">{masked}</div>
-                  <div className="text-xs text-faint">Access token. Every request must carry it; the commands below already do.</div>
+                  <div className="text-xs text-faint">{tr("Access token. Every request must carry it; the commands below already do.")}</div>
                 </div>
-                <CopyButton text={token} label="Copy token" />
+                <CopyButton text={token} label={tr("Copy token")} />
                 <Button size="sm" variant="ghost" disabled={busy} onClick={() => setAskToken(true)}>
-                  New token
+                  {tr("New token")}
                 </Button>
               </div>
             )}
             <div className="mt-5 flex items-end gap-3">
               <div>
-                <Label>Port</Label>
+                <Label>{tr("Port")}</Label>
                 <input className="field !w-28 tabular" value={port} onChange={(e) => setPort(e.target.value.replace(/\D/g, ""))} />
               </div>
               <Button disabled={busy || Number(port) < 1024} onClick={() => configure(true)}>
-                {mcp?.running ? "Restart" : "Start server"}
+                {mcp?.running ? tr("Restart") : tr("Start server")}
               </Button>
               {mcp?.running && (
                 <Button variant="ghost" disabled={busy} onClick={() => configure(false)}>
-                  Stop
+                  {tr("Stop")}
                 </Button>
               )}
             </div>
           </section>
 
           {/* Connect */}
-          <Panel title="Connect a client">
+          <Panel title={tr("Connect a client")}>
             <div className="space-y-4 px-5 pb-5">
               <div className="flex flex-wrap items-center gap-3">
                 <Segmented
@@ -188,7 +189,7 @@ export function Agents() {
                   options={[
                     { value: "claude", label: "Claude Code" },
                     { value: "codex", label: "Codex" },
-                    { value: "json", label: "Other (JSON)" },
+                    { value: "json", label: tr("Other (JSON)") },
                   ]}
                 />
                 <Segmented
@@ -196,8 +197,8 @@ export function Agents() {
                   value={transport}
                   onChange={setTransport}
                   options={[
-                    { value: "http", label: "HTTP address" },
-                    { value: "stdio", label: "STDIO (no app needed)" },
+                    { value: "http", label: tr("HTTP address") },
+                    { value: "stdio", label: tr("STDIO (no app needed)") },
                   ]}
                 />
               </div>
@@ -210,7 +211,7 @@ export function Agents() {
           </Panel>
 
           {/* Prompts */}
-          <Panel title="Things to ask your agent">
+          <Panel title={tr("Things to ask your agent")}>
             <div className="space-y-2 px-5 pb-5">
               {prompts.map((p) => (
                 <div key={p} className="flex items-start gap-3 rounded-xl border border-line-soft bg-bg/50 px-4 py-3">
@@ -225,11 +226,10 @@ export function Agents() {
         </div>
 
         <div className="space-y-5">
-          <Panel title="Read access">
+          <Panel title={tr("Read access")}>
             <div className="px-5 pb-5">
               <p className="text-sm text-muted">
-                Agents can read <span className="text-text">{readable.length}</span> of {repos.length} linked repositories. They can never write to them, run builds or scripts, or read
-                <span className="font-mono text-xs"> .env</span>/key files and <span className="font-mono text-xs">.git</span> internals. Agents can add a repository, but it stays unreadable until you allow it.
+                {tx("Agents can read {n} of {total} linked repositories. They can never write to them, run builds or scripts, or read {env}/key files and {git} internals. Agents can add a repository, but it stays unreadable until you allow it.", { n: <span className="text-text">{readable.length}</span>, total: repos.length, env: <span className="font-mono text-xs">.env</span>, git: <span className="font-mono text-xs">.git</span> })}
               </p>
               <ul className="mt-3 space-y-1.5">
                 {repos.map(({ p, r }) => {
@@ -238,7 +238,7 @@ export function Agents() {
                     <li key={p.id + r} className="flex items-center gap-2 text-sm">
                       <ShieldCheck size={14} className={ok ? "text-ok" : "text-faint"} />
                       <span className={clsx("truncate", !ok && "text-faint", anon.cls(p.id))}>{repoLabel(p, r)}</span>
-                      <span className="ml-auto text-xs text-faint">{ok ? "read-only" : "hidden"}</span>
+                      <span className="ml-auto text-xs text-faint">{ok ? tr("read-only") : tr("hidden")}</span>
                     </li>
                   );
                 })}
@@ -249,13 +249,13 @@ export function Agents() {
           <Panel
             title={
               <span className="flex items-center gap-2">
-                <Radio size={14} className="text-muted" /> Live activity
+                <Radio size={14} className="text-muted" />{" "}{tr("Live activity")}
               </span>
             }
           >
             <div className="max-h-[560px] overflow-y-auto px-2 pb-2">
               {activity.length === 0 ? (
-                <p className="px-3 pb-3 text-sm text-faint">Tool calls from connected agents appear here as they happen.</p>
+                <p className="px-3 pb-3 text-sm text-faint">{tr("Tool calls from connected agents appear here as they happen.")}</p>
               ) : (
                 <ul>
                   <AnimatePresence initial={false}>
@@ -286,15 +286,15 @@ export function Agents() {
           </Panel>
         </div>
       </div>
-      <Modal open={askToken} onClose={() => setAskToken(false)} title="Create a new access token?" width={460}>
-        <p className="px-5 pt-2 text-sm text-muted">Clients that use the current token are refused until you put the new one into their configuration.</p>
+      <Modal open={askToken} onClose={() => setAskToken(false)} title={tr("Create a new access token?")} width={460}>
+        <p className="px-5 pt-2 text-sm text-muted">{tr("Clients that use the current token are refused until you put the new one into their configuration.")}</p>
         <div className="flex items-center justify-end gap-2 p-5">
           <SpaceHint action="create" />
           <Button variant="ghost" onClick={() => setAskToken(false)}>
-            Keep the current token
+            {tr("Keep the current token")}
           </Button>
           <Button variant="primary" onClick={newToken}>
-            Create new token
+            {tr("Create new token")}
           </Button>
         </div>
       </Modal>
@@ -302,7 +302,7 @@ export function Agents() {
   );
 }
 
-const TOOL_GROUPS: { name: string; tools: [string, boolean][] }[] = [
+const TOOL_GROUPS: { name: TextKey; tools: [string, boolean][] }[] = [
   { name: "Workspace", tools: [["get_workspace_info", false], ["get_schema", false], ["search_workspace", false], ["get_record", false]] },
   { name: "Projects", tools: [["list_projects", false], ["get_project", false], ["get_project_summary", false], ["create_project", true], ["update_project", true]] },
   { name: "Tasks", tools: [["list_tasks", false], ["get_task", false], ["create_task", true], ["update_task", true], ["move_task", true], ["archive_task", true], ["list_task_groups", false], ["get_task_group", false], ["create_task_group", true], ["update_task_group", true], ["move_task_group", true], ["delete_task_group", true]] },
@@ -331,11 +331,11 @@ const TOOL_GROUPS: { name: string; tools: [string, boolean][] }[] = [
 
 function ToolList() {
   return (
-    <Panel title="Tools the agent gets">
+    <Panel title={tr("Tools the agent gets")}>
       <div className="grid grid-cols-2 gap-x-8 gap-y-4 px-5 pb-5 max-[1100px]:grid-cols-1">
         {TOOL_GROUPS.map((g) => (
           <div key={g.name}>
-            <div className="mb-1.5 text-xs font-medium text-muted">{g.name}</div>
+            <div className="mb-1.5 text-xs font-medium text-muted">{tr(g.name)}</div>
             <div className="flex flex-wrap gap-1.5">
               {g.tools.map(([t, w]) => (
                 <span key={t} className={clsx("rounded-md border px-1.5 py-0.5 font-mono text-[11px]", w ? "border-[color-mix(in_oklab,var(--accent)_35%,transparent)] text-accent" : "border-line text-muted")}>
@@ -345,7 +345,7 @@ function ToolList() {
             </div>
           </div>
         ))}
-        <p className="col-span-full text-xs text-faint">Amber tools write to workspace files. Every write keeps unknown fields and the Markdown body, and refuses to overwrite a newer version of a file.</p>
+        <p className="col-span-full text-xs text-faint">{tr("Amber tools write to workspace files. Every write keeps unknown fields and the Markdown body, and refuses to overwrite a newer version of a file.")}</p>
       </div>
     </Panel>
   );

@@ -1,4 +1,5 @@
 import type { RecordT } from "./api";
+import { LOCALE, lazy } from "./i18n";
 
 export const TASK_STATUSES = ["backlog", "todo", "in_progress", "blocked", "review", "done", "archived"] as const;
 export const BOARD_STATUSES = ["backlog", "todo", "in_progress", "blocked", "review", "done"] as const;
@@ -11,7 +12,7 @@ export const COMPLEXITIES = ["low", "medium", "high", "very-high", "unknown"] as
 export const SUB_STATUSES = ["active", "paused", "cancelled", "archived"] as const;
 export const BILLING = ["weekly", "monthly", "quarterly", "yearly", "custom"] as const;
 
-export const statusLabel: Record<string, string> = {
+export const statusLabel: Record<string, string> = lazy({
   backlog: "Backlog",
   todo: "To do",
   in_progress: "In progress",
@@ -26,7 +27,7 @@ export const statusLabel: Record<string, string> = {
   cancelled: "Cancelled",
   planned: "Planned",
   dropped: "Dropped",
-};
+});
 
 export const statusColor: Record<string, string> = {
   backlog: "var(--faint)",
@@ -43,13 +44,13 @@ export const statusColor: Record<string, string> = {
   cancelled: "var(--faint)",
 };
 
-export const priorityLabel: Record<string, string> = {
+export const priorityLabel: Record<string, string> = lazy({
   critical: "Critical",
   high: "High",
   medium: "Medium",
   low: "Low",
   someday: "Someday",
-};
+});
 
 export const priorityColor: Record<string, string> = {
   critical: "var(--p1)",
@@ -63,20 +64,60 @@ export const priorityColor: Record<string, string> = {
   P4: "var(--p4)",
 };
 
-export const projectPriorityLabel: Record<string, string> = {
+export const projectPriorityLabel: Record<string, string> = lazy({
   P1: "Focus now",
   P2: "Next",
   P3: "Later",
   P4: "Parked",
-};
+});
 
-export const effortLabel: Record<string, string> = {
+export const effortLabel: Record<string, string> = lazy({
   S: "≤ 1 week",
   M: "1–4 weeks",
   L: "1–3 months",
   XL: "3+ months",
   unknown: "Unknown",
-};
+});
+
+export const complexityLabel: Record<string, string> = lazy({
+  low: "low",
+  medium: "medium",
+  high: "high",
+  "very-high": "very-high",
+  unknown: "unknown",
+});
+
+export const stageLabel: Record<string, string> = lazy({
+  concept: "concept",
+  prototype: "prototype",
+  "vertical-slice": "vertical-slice",
+  alpha: "alpha",
+  beta: "beta",
+  "release-candidate": "release-candidate",
+  released: "released",
+});
+
+export const billingLabel: Record<string, string> = lazy({
+  weekly: "weekly",
+  monthly: "monthly",
+  quarterly: "quarterly",
+  yearly: "yearly",
+  custom: "custom",
+});
+
+/** Names of the record types. */
+export const typeLabel: Record<string, string> = lazy({
+  project: "project",
+  task: "task",
+  group: "group",
+  subscription: "subscription",
+  income: "income",
+  expense: "expense",
+  milestone: "milestone",
+  report: "report",
+  doc: "doc",
+  note: "note",
+});
 
 export const complexityColor: Record<string, string> = {
   low: "var(--ok)",
@@ -103,11 +144,6 @@ export const title = (r: RecordT) => str(r, "title") || str(r, "name") || r.path
 
 export const isOpenTask = (t: RecordT) => !["done", "archived"].includes(str(t, "status"));
 
-/** UI locale: the interface is English, so dates and money use one consistent locale. */
-export const LOCALE = "en-US";
-
-export const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
-
 export function today(): string {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -125,11 +161,8 @@ export function isOverdue(t: RecordT): boolean {
 export function relDay(date: string): string {
   if (!date) return "";
   const d = daysBetween(today(), date.slice(0, 10));
-  if (d === 0) return "today";
-  if (d === 1) return "tomorrow";
-  if (d === -1) return "yesterday";
-  if (d < 0) return `${-d} days ago`;
-  if (d < 14) return `in ${d} days`;
+  // "yesterday", "in 5 days", "3 days ago" in the language of the interface.
+  if (d < 14) return new Intl.RelativeTimeFormat(LOCALE, { numeric: "auto" }).format(d, "day");
   return new Date(date).toLocaleDateString(LOCALE, { month: "short", day: "numeric" });
 }
 
@@ -140,7 +173,7 @@ export function shortDate(date: string): string {
 
 export function money(amount: number, currency: string): string {
   try {
-    return new Intl.NumberFormat(LOCALE, { style: "currency", currency, maximumFractionDigits: amount % 1 === 0 ? 0 : 2 }).format(amount);
+    return new Intl.NumberFormat(LOCALE, { style: "currency", currency, currencyDisplay: currency === "USD" ? "narrowSymbol" : "symbol", maximumFractionDigits: amount % 1 === 0 ? 0 : 2 }).format(amount);
   } catch {
     return `${amount.toFixed(2)} ${currency}`;
   }
@@ -193,7 +226,7 @@ export const taskColor: Record<string, string> = {
   violet: "var(--violet)",
   gray: "var(--p4)",
 };
-export const taskColorLabel: Record<string, string> = { red: "Red", orange: "Orange", yellow: "Yellow", green: "Green", blue: "Blue", violet: "Violet", gray: "Gray" };
+export const taskColorLabel: Record<string, string> = lazy({ red: "Red", orange: "Orange", yellow: "Yellow", green: "Green", blue: "Blue", violet: "Violet", gray: "Gray" });
 
 /**
  * Preset icons of a task (`icon` in the task file): what kind of work it is. The names are fixed
@@ -203,11 +236,11 @@ export const TASK_ICONS = [
   "bug", "fix", "feature", "idea", "code", "test", "docs", "design", "art", "audio", "video", "data", "build", "release", "research",
   "review", "security", "speed", "money", "chat", "question", "star", "flag", "web",
 ] as const;
-export const taskIconLabel: Record<string, string> = {
+export const taskIconLabel: Record<string, string> = lazy({
   bug: "Bug", fix: "Fix", feature: "Feature", idea: "Idea", code: "Code", test: "Test", docs: "Docs", design: "Design", art: "Art", audio: "Audio",
   video: "Video", data: "Data", build: "Build", release: "Release", research: "Research", review: "Review", security: "Security", speed: "Speed",
   money: "Money", chat: "Discussion", question: "Question", star: "Important", flag: "Milestone", web: "Web",
-};
+});
 
 /** Background and border of a painted task card: the colour mixed into the card's own surface. */
 export function taskCardStyle(t: RecordT | undefined): { background: string; borderColor: string } | undefined {

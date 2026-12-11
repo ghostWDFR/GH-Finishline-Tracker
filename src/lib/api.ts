@@ -33,6 +33,8 @@ export interface Settings {
   mcp_token: string;
   /** Theme id, see `lib/themes.ts`. */
   theme: string;
+  /** Language of the interface, see `lib/i18n.ts`. */
+  language: string;
   editor_command: string;
   approved_repos: string[];
   anonymous_mode: boolean;
@@ -287,7 +289,7 @@ export const api = {
   mcpConfigure: (enabled: boolean, port: number) => invoke<McpInfo>("mcp_configure", { enabled, port }),
   /** Replaces the access token; clients that use the old one are refused from then on. */
   mcpNewToken: () => invoke<McpInfo>("mcp_new_token"),
-  savePreferences: (p: { theme?: string; editorCommand?: string; tasksView?: string; spendingChart?: string; sidebarCollapsed?: boolean; hiddenColumns?: string[] }) => invoke<void>("save_preferences", p),
+  savePreferences: (p: { theme?: string; language?: string; editorCommand?: string; tasksView?: string; spendingChart?: string; sidebarCollapsed?: boolean; hiddenColumns?: string[] }) => invoke<void>("save_preferences", p),
   /** Saves the tray and notice choices and applies them at once. */
   setBackground: (options: Background) => invoke<Settings>("set_background", { options }),
   notices: () => invoke<Notice[]>("notices"),

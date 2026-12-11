@@ -23,6 +23,7 @@ import { Markdown } from "./Markdown";
 import { Button, Chip, Drawer, IconButton, InlineInput, Label, Modal, Segmented, Select, SpaceHint, useSpaceToConfirm } from "./ui";
 import { DatePicker } from "./DatePicker";
 import { FolderIcon, hasTaskIcon, TaskIcon } from "./TaskIcon";
+import { LOCALE, tr, tx } from "../lib/i18n";
 
 /** Side panel for one task. Field edits save immediately; the body saves on demand. */
 export function TaskPanel() {
@@ -66,15 +67,15 @@ function TaskPanelBody({ id }: { id: string }) {
       await api.update(id, {}, { body: draft, baseHash: baseHash.current });
       await reload();
       setMode("read");
-      toast("Description saved", "ok");
+      toast(tr("Description saved"), "ok");
     } catch (e) {
       toast(errorText(e), "error");
     }
   };
 
   const projectOptions = useMemo(
-    () => [{ value: "", label: "No project (global)" }, ...projects.map((p) => ({ value: p.id, label: anon.name(p) }))],
-    [projects, anon],
+    () => [{ value: "", label: tr("No project (global)") }, ...projects.map((p) => ({ value: p.id, label: anon.name(p) }))],
+    [projects, anon, LOCALE],
   );
   const status = str(rec, "status") || "todo";
   const prio = str(rec, "priority") || "medium";
@@ -84,8 +85,8 @@ function TaskPanelBody({ id }: { id: string }) {
   // A group that no longer exists counts as no group.
   const group = groups.some((g) => g.id === str(rec, "group")) ? str(rec, "group") : "";
   const groupOptions = useMemo(
-    () => [{ value: "", label: "No group" }, ...[...groups].sort((a, b) => title(a).localeCompare(title(b))).map((g) => ({ value: g.id, label: anon.hidden(g.project) ? "Hidden group" : title(g) }))],
-    [groups, anon],
+    () => [{ value: "", label: tr("No group") }, ...[...groups].sort((a, b) => title(a).localeCompare(title(b))).map((g) => ({ value: g.id, label: anon.hidden(g.project) ? tr("Hidden group") : title(g) }))],
+    [groups, anon, LOCALE],
   );
   const [confirmDelete, setConfirmDelete] = useState(false);
   const removeTask = async () => {
@@ -94,7 +95,7 @@ function TaskPanelBody({ id }: { id: string }) {
       await api.remove(id);
       edit(null);
       await reload();
-      toast("Task deleted — moved to Archive/Deleted", "ok");
+      toast(tr("Task deleted — moved to Archive/Deleted"), "ok");
     } catch (e) {
       toast(errorText(e), "error");
     }
@@ -106,16 +107,16 @@ function TaskPanelBody({ id }: { id: string }) {
       <div className="flex items-center gap-2 border-b border-line px-5 h-12 shrink-0">
         <span className={clsx("font-mono text-xs text-faint selectable", anonCls(hide))}>{rec.id}</span>
         <div className="ml-auto flex items-center gap-1">
-          <IconButton label="Open file in editor" onClick={() => api.openInEditor(`${root}/${rec.path}`).catch((e) => toast(errorText(e), "error"))}>
+          <IconButton label={tr("Open file in editor")} onClick={() => api.openInEditor(`${root}/${rec.path}`).catch((e) => toast(errorText(e), "error"))}>
             <ExternalLink size={15} />
           </IconButton>
-          <IconButton label="Archive" onClick={() => patch(id, { status: "archived" }).then(() => toast("Task archived", "ok"))}>
+          <IconButton label={tr("Archive")} onClick={() => patch(id, { status: "archived" }).then(() => toast(tr("Task archived"), "ok"))}>
             <Archive size={15} />
           </IconButton>
-          <IconButton label="Delete" onClick={() => setConfirmDelete(true)}>
+          <IconButton label={tr("Delete")} onClick={() => setConfirmDelete(true)}>
             <Trash2 size={15} />
           </IconButton>
-          <IconButton label="Close" onClick={() => edit(null)}>
+          <IconButton label={tr("Close")} onClick={() => edit(null)}>
             <X size={16} />
           </IconButton>
         </div>
@@ -124,9 +125,9 @@ function TaskPanelBody({ id }: { id: string }) {
         <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.05 }}>
           <TitleEditor value={title(rec)} onCommit={(v) => v.trim() && patch(id, { title: v.trim() })} />
 
-          <div className="mt-3 grid grid-cols-[120px_1fr] items-center gap-x-3 gap-y-2.5 text-sm">
+          <div className="mt-3 grid grid-cols-[120px_minmax(0,1fr)] items-center gap-x-3 gap-y-2.5 text-sm">
             <span className="flex items-center gap-2 text-muted">
-              <Gauge size={14} /> Status
+              <Gauge size={14} />{" "}{tr("Status")}
             </span>
             <Select
               value={status}
@@ -135,9 +136,10 @@ function TaskPanelBody({ id }: { id: string }) {
               className="!w-56"
             />
             <span className="flex items-center gap-2 text-muted">
-              <Hash size={14} /> Priority
+              <Hash size={14} />{" "}{tr("Priority")}
             </span>
             <Segmented
+              wrap
               size="sm"
               value={prio}
               onChange={(v) => patch(id, { priority: v })}
@@ -148,14 +150,14 @@ function TaskPanelBody({ id }: { id: string }) {
               }))}
             />
             <span className="flex items-center gap-2 text-muted">
-              <PaletteIcon size={14} /> Card color
+              <PaletteIcon size={14} />{" "}{tr("Card color")}
             </span>
-            <div className="flex items-center gap-1.5" role="radiogroup" aria-label="Card color">
+            <div className="flex items-center gap-1.5" role="radiogroup" aria-label={tr("Card color")}>
               <button
                 role="radio"
                 aria-checked={!color}
-                data-tip="Default card"
-                aria-label="Default card"
+                data-tip={tr("Default card")}
+                aria-label={tr("Default card")}
                 onClick={() => color && patch(id, { color: null })}
                 className={clsx("grid size-6 place-items-center rounded-full border text-faint transition-colors hover:text-text", !color ? "border-text text-text" : "border-line")}
               >
@@ -175,14 +177,14 @@ function TaskPanelBody({ id }: { id: string }) {
               ))}
             </div>
             <span className="flex items-center gap-2 self-start pt-1 text-muted">
-              <Shapes size={14} /> Icon
+              <Shapes size={14} />{" "}{tr("Icon")}
             </span>
-            <div className="flex flex-wrap items-center gap-1" role="radiogroup" aria-label="Icon">
+            <div className="flex flex-wrap items-center gap-1" role="radiogroup" aria-label={tr("Icon")}>
               <button
                 role="radio"
                 aria-checked={!icon}
-                data-tip="No icon"
-                aria-label="No icon"
+                data-tip={tr("No icon")}
+                aria-label={tr("No icon")}
                 onClick={() => icon && patch(id, { icon: null })}
                 className={clsx("grid size-7 place-items-center rounded-lg border text-faint transition-colors hover:text-text", !icon ? "border-text text-text" : "border-transparent")}
               >
@@ -205,13 +207,13 @@ function TaskPanelBody({ id }: { id: string }) {
             {groups.length > 0 && (
               <>
                 <span className="flex items-center gap-2 text-muted">
-                  <FolderIcon size={14} /> Group
+                  <FolderIcon size={14} />{" "}{tr("Group")}
                 </span>
                 <Select value={group} options={groupOptions} className="!w-56" onChange={(v) => patch(id, { group: v || null })} />
               </>
             )}
             <span className="flex items-center gap-2 text-muted">
-              <FolderKanban size={14} /> Project
+              <FolderKanban size={14} />{" "}{tr("Project")}
             </span>
             <Select
               value={rec.project ?? ""}
@@ -221,39 +223,39 @@ function TaskPanelBody({ id }: { id: string }) {
                 try {
                   await api.moveTask(id, v || null);
                   await reload();
-                  toast(v ? "Task moved" : "Task moved to global tasks", "ok");
+                  toast(v ? tr("Task moved") : tr("Task moved to global tasks"), "ok");
                 } catch (e) {
                   toast(errorText(e), "error");
                 }
               }}
             />
             <span className="flex items-center gap-2 text-muted">
-              <CalendarDays size={14} /> Due
+              <CalendarDays size={14} />{" "}{tr("Due")}
             </span>
             <div className="flex items-center gap-2">
               <DatePicker className="!w-44" clearable value={due.slice(0, 10)} onChange={(v) => patch(id, { due: v || null })} />
               {due && <span className={isOverdue(rec) ? "text-p1 text-xs" : "text-xs text-muted"}>{relDay(due)}</span>}
               {!due && (
                 <Button size="sm" variant="ghost" onClick={() => patch(id, { due: today() })}>
-                  Today
+                  {tr("Today")}
                 </Button>
               )}
             </div>
             <span className="flex items-center gap-2 text-muted">
-              <Tag size={14} /> Tags
+              <Tag size={14} />{" "}{tr("Tags")}
             </span>
             <InlineInput
               value={list(rec, "tags").join(", ")}
-              placeholder="bug, ui"
+              placeholder={tr("bug, ui")}
               onCommit={(v) => {
                 const tags = v.split(",").map((t) => t.trim()).filter(Boolean);
                 patch(id, { tags: tags.length ? tags : null });
               }}
             />
             <span className="flex items-center gap-2 text-muted">
-              <FileCode2 size={14} /> Estimate
+              <FileCode2 size={14} />{" "}{tr("Estimate")}
             </span>
-            <InlineInput value={str(rec, "estimate")} placeholder="2h, 3d" className="!w-44" onCommit={(v) => patch(id, { estimate: v || null })} />
+            <InlineInput value={str(rec, "estimate")} placeholder={tr("2h, 3d")} className="!w-44" onCommit={(v) => patch(id, { estimate: v || null })} />
           </div>
 
           {rec.issues.length > 0 && (
@@ -265,7 +267,7 @@ function TaskPanelBody({ id }: { id: string }) {
           )}
 
           <div className="mt-6 flex items-center justify-between">
-            <span className="text-xs font-medium text-muted">Description</span>
+            <span className="text-xs font-medium text-muted">{tr("Description")}</span>
             <Segmented
               size="sm"
               value={mode}
@@ -274,8 +276,8 @@ function TaskPanelBody({ id }: { id: string }) {
                 setMode(m);
               }}
               options={[
-                { value: "read", label: "Preview" },
-                { value: "edit", label: "Markdown" },
+                { value: "read", label: tr("Preview") },
+                { value: "edit", label: tr("Markdown") },
               ]}
             />
           </div>
@@ -287,14 +289,14 @@ function TaskPanelBody({ id }: { id: string }) {
                 </div>
               ) : (
                 <button onClick={() => setMode("edit")} className="w-full rounded-xl border border-dashed border-line px-4 py-6 text-sm text-faint hover:text-muted">
-                  Add a description, acceptance criteria or notes
+                  {tr("Add a description, acceptance criteria or notes")}
                 </button>
               )
             ) : (
               <>
                 {externalChange && (
                   <div className="mb-2 flex items-center gap-2 rounded-lg bg-[color-mix(in_oklab,var(--orange)_10%,transparent)] px-3 py-2 text-xs text-orange">
-                    <AlertTriangle size={14} /> This file changed on disk while you were editing. Saving will be refused; copy your text, then reload.
+                    <AlertTriangle size={14} />{" "}{tr("This file changed on disk while you were editing. Saving will be refused; copy your text, then reload.")}
                   </div>
                 )}
                 <textarea
@@ -310,12 +312,12 @@ function TaskPanelBody({ id }: { id: string }) {
                   }}
                 />
                 <div className="mt-2 flex items-center justify-end gap-2">
-                  <span className="mr-auto text-xs text-faint">Ctrl S to save</span>
+                  <span className="mr-auto text-xs text-faint">{tr("Ctrl S to save")}</span>
                   <Button size="sm" variant="ghost" onClick={() => (setDraft(rec.body), setMode("read"))}>
-                    Discard
+                    {tr("Discard")}
                   </Button>
                   <Button size="sm" variant="primary" disabled={!dirty} onClick={saveBody}>
-                    Save description
+                    {tr("Save description")}
                   </Button>
                 </div>
               </>
@@ -325,23 +327,23 @@ function TaskPanelBody({ id }: { id: string }) {
           <div className="mt-6 space-y-1 text-xs text-faint">
             <div className="font-mono selectable">{rec.path}</div>
             <div>
-              Created {str(rec, "created") || "—"}
-              {str(rec, "updated") && ` · updated ${str(rec, "updated")}`}
+              {tr("Created {date}", { date: str(rec, "created") || "—" })}
+              {str(rec, "updated") && ` · ${tr("updated {date}", { date: str(rec, "updated") })}`}
             </div>
           </div>
         </motion.div>
       </div>
-      <Modal open={confirmDelete} onClose={() => setConfirmDelete(false)} title="Delete this task?" width={420}>
+      <Modal open={confirmDelete} onClose={() => setConfirmDelete(false)} title={tr("Delete this task?")} width={420}>
         <p className="px-5 pt-2 text-sm text-muted">
-          The file moves to <span className="font-mono text-text">Archive/Deleted/</span>, so you can restore it from there.
+          {tx("The file moves to {folder}, so you can restore it from there.", { folder: <span className="font-mono text-text">Archive/Deleted/</span> })}
         </p>
         <div className="flex items-center justify-end gap-2 p-5">
           <SpaceHint action="delete" />
           <Button variant="ghost" onClick={() => setConfirmDelete(false)}>
-            Keep task
+            {tr("Keep task")}
           </Button>
           <Button variant="danger" onClick={removeTask}>
-            Delete task
+            {tr("Delete task")}
           </Button>
         </div>
       </Modal>
@@ -405,7 +407,7 @@ export function QuickTask() {
       due: due || null,
     });
     if (rec) {
-      toast(`Created ${rec.id}`, "ok");
+      toast(tr("Created {id}", { id: rec.id }), "ok");
       if (another) setT("");
       else close();
     }
@@ -424,40 +426,40 @@ export function QuickTask() {
           autoFocus
           value={t}
           onChange={(e) => setT(e.target.value)}
-          placeholder="What needs to be done?"
+          placeholder={tr("What needs to be done?")}
           className="display w-full bg-transparent text-lg font-semibold outline-none placeholder:text-faint"
         />
         <div className="mt-4 grid grid-cols-3 gap-3">
           <div>
-            <Label>Project</Label>
-            <Select value={project} onChange={setProject} options={[{ value: "", label: "Global" }, ...projects.map((p) => ({ value: p.id, label: anon.name(p) }))]} />
+            <Label>{tr("Project")}</Label>
+            <Select value={project} onChange={setProject} options={[{ value: "", label: tr("Global") }, ...projects.map((p) => ({ value: p.id, label: anon.name(p) }))]} />
           </div>
           <div>
-            <Label>Priority</Label>
+            <Label>{tr("Priority")}</Label>
             <Select value={priority} onChange={setPriority} options={TASK_PRIORITIES.map((p) => ({ value: p, label: priorityLabel[p], color: priorityColor[p] }))} />
           </div>
           <div>
-            <Label>Due</Label>
+            <Label>{tr("Due")}</Label>
             <DatePicker clearable value={due} onChange={setDue} />
           </div>
         </div>
         <div className="mt-5 flex items-center gap-3">
           <label className="flex items-center gap-2 text-xs text-muted">
             <input type="checkbox" checked={another} onChange={(e) => setAnother(e.target.checked)} className="accent-[var(--accent)]" />
-            Create another
+            {tr("Create another")}
           </label>
           <div className="ml-auto flex gap-2">
             <Button type="button" variant="ghost" onClick={close}>
-              Cancel
+              {tr("Cancel")}
             </Button>
             <Button type="submit" variant="primary" disabled={!t.trim()}>
-              Create task
+              {tr("Create task")}
             </Button>
           </div>
         </div>
         <div className="mt-3 flex flex-wrap gap-2 empty:hidden">
-          {qt.status && <Chip color={statusColor[qt.status]}>Will be added to {statusLabel[qt.status]}</Chip>}
-          {group && <Chip className={anonCls(anon.hidden(group.project))}>In the group {title(group)}</Chip>}
+          {qt.status && <Chip color={statusColor[qt.status]}>{tx("Will be added to {status}", { status: statusLabel[qt.status] })}</Chip>}
+          {group && <Chip className={anonCls(anon.hidden(group.project))}>{tx("In the group {title}", { title: title(group) })}</Chip>}
         </div>
       </form>
     </Modal>

@@ -11,6 +11,7 @@ import {
   FileText,
   FolderKanban,
   Heart,
+  Languages,
   GitBranch,
   LayoutDashboard,
   ListTodo,
@@ -33,8 +34,9 @@ import { useAnon } from "../lib/anon";
 import { findTheme, nextTheme } from "../lib/themes";
 import { useRecords, useStore, type View } from "../lib/store";
 import { isOpenTask, isOverdue, priorityColor, sortProjects, str, title } from "../lib/meta";
-import { Button, Dot, Kbd, Modal, spring } from "./ui";
+import { Button, Dot, Kbd, Modal, Select, spring } from "./ui";
 import { UpdateButton } from "./UpdateButton";
+import { LANGUAGES, findLanguage, plural, tr, type TextKey } from "../lib/i18n";
 
 const win = getCurrentWindow();
 
@@ -57,7 +59,7 @@ export function TitleBar() {
         className="no-drag mx-auto flex h-7 w-[380px] items-center gap-2 rounded-lg border border-line bg-bg px-2.5 text-sm text-faint hover:border-faint hover:text-muted transition-colors"
       >
         <Search size={14} />
-        <span className="flex-1 text-left">Search or run a command</span>
+        <span className="flex-1 text-left">{tr("Search or run a command")}</span>
         <Kbd>Ctrl</Kbd>
         <Kbd>K</Kbd>
       </button>
@@ -71,7 +73,7 @@ export function TitleBar() {
               exit={{ opacity: 0 }}
               className="mr-2 flex items-center gap-1.5 text-xs text-muted"
             >
-              <Dot color="var(--ok)" pulse /> Synced from disk
+              <Dot color="var(--ok)" pulse />{" "}{tr("Synced from disk")}
             </motion.span>
           )}
         </AnimatePresence>
@@ -79,7 +81,7 @@ export function TitleBar() {
         <button
           className="grid size-8 place-items-center rounded-md text-muted hover:bg-hover hover:text-text"
           onClick={() => setTheme(nextTheme(theme.id).id)}
-          data-tip={`Theme: ${theme.label}. Click for ${nextTheme(theme.id).label}`}
+          data-tip={tr("Theme: {label}. Click for {next}", { label: tr(theme.label), next: tr(nextTheme(theme.id).label) })}
         >
           <AnimatePresence mode="wait" initial={false}>
             <motion.span key={theme.id} initial={{ rotate: -90, opacity: 0 }} animate={{ rotate: 0, opacity: 1 }} exit={{ rotate: 90, opacity: 0 }} transition={{ duration: 0.18 }}>
@@ -87,18 +89,39 @@ export function TitleBar() {
             </motion.span>
           </AnimatePresence>
         </button>
+        <LanguageButton />
         <div className="mx-1 h-4 w-px bg-line" />
-        <button className="grid h-10 w-11 place-items-center text-muted hover:bg-hover hover:text-text" onClick={() => win.minimize()} aria-label="Minimize">
+        <button className="grid h-10 w-11 place-items-center text-muted hover:bg-hover hover:text-text" onClick={() => win.minimize()} aria-label={tr("Minimize")}>
           <Minus size={15} />
         </button>
-        <button className="grid h-10 w-11 place-items-center text-muted hover:bg-hover hover:text-text" onClick={() => win.toggleMaximize()} aria-label="Maximize">
+        <button className="grid h-10 w-11 place-items-center text-muted hover:bg-hover hover:text-text" onClick={() => win.toggleMaximize()} aria-label={tr("Maximize")}>
           <Square size={12} />
         </button>
-        <button className="grid h-10 w-11 place-items-center text-muted hover:bg-[#e81123] hover:text-white" onClick={() => win.close()} aria-label="Close">
+        <button className="grid h-10 w-11 place-items-center text-muted hover:bg-[#e81123] hover:text-white" onClick={() => win.close()} aria-label={tr("Close")}>
           <X size={16} />
         </button>
       </div>
     </div>
+  );
+}
+
+/** Title-bar button with the list of languages; it shows the code of the current one. */
+function LanguageButton() {
+  const setLanguage = useStore((s) => s.setLanguage);
+  const language = findLanguage(useStore((s) => s.info?.settings.language));
+  return (
+    <Select
+      align="right"
+      value={language.id}
+      onChange={setLanguage}
+      options={LANGUAGES.map((l) => ({ value: l.id, label: l.label }))}
+      trigger={
+        <span className="flex h-8 items-center gap-1.5 rounded-md px-2 text-muted hover:bg-hover hover:text-text" data-tip={tr("Language: {language}", { language: language.label })}>
+          <Languages size={15} />
+          <span className="text-2xs font-semibold uppercase">{language.id}</span>
+        </span>
+      }
+    />
   );
 }
 
@@ -111,7 +134,7 @@ function AnonToggle() {
   const [confirm, setConfirm] = useState(false);
   const turnOn = async () => {
     await setAnonymous({ enabled: true });
-    if (count === 0) toast("Anonymous mode is on. Choose which projects to hide on a project's page or in Settings.", "info");
+    if (count === 0) toast(tr("Anonymous mode is on. Choose which projects to hide on a project's page or in Settings."), "info");
   };
   return (
     <>
@@ -119,7 +142,7 @@ function AnonToggle() {
         role="switch"
         aria-checked={on}
         onClick={() => (on ? setConfirm(true) : turnOn())}
-        data-tip={on ? `Anonymous mode: ${count} project${count === 1 ? "" : "s"} hidden` : "Anonymous mode is off"}
+        data-tip={on ? tr("Anonymous mode: {count} hidden", { count: plural(count, "project") }) : tr("Anonymous mode is off")}
         className={clsx(
           "mr-1 flex h-7 items-center gap-2 rounded-full border pl-2.5 pr-1 text-xs font-medium transition-colors",
           on ? "border-[color-mix(in_oklab,var(--violet)_50%,transparent)] bg-[color-mix(in_oklab,var(--violet)_14%,transparent)] text-violet" : "border-line text-muted hover:text-text",
@@ -130,22 +153,22 @@ function AnonToggle() {
             {on ? <EyeOff size={14} /> : <Eye size={14} />}
           </motion.span>
         </AnimatePresence>
-        Anonymous
+        {tr("Anonymous")}
         <span className={clsx("relative h-4 w-7 rounded-full transition-colors duration-200", on ? "bg-violet" : "bg-line")}>
           <motion.span className="absolute top-0.5 size-3 rounded-full bg-white shadow" animate={{ left: on ? 14 : 2 }} transition={spring} />
         </span>
       </button>
-      <Modal open={confirm} onClose={() => setConfirm(false)} title="Turn off anonymous mode?" width={440}>
+      <Modal open={confirm} onClose={() => setConfirm(false)} title={tr("Turn off anonymous mode?")} width={440}>
         <div className="space-y-4 p-5 pt-3">
           <p className="text-sm text-muted">
             {count > 0
-              ? `${count} hidden project${count === 1 ? " becomes" : "s become"} readable on screen: names, tasks, repositories, documents and reports.`
-              : "No projects are hidden right now, but projects you mark later will be visible."}{" "}
-            Make sure you are not sharing or recording your screen.
+              ? plural(count, "hidden project becomes readable on screen: names, tasks, repositories, documents and reports.", "hidden projects become readable on screen: names, tasks, repositories, documents and reports.")
+              : tr("No projects are hidden right now, but projects you mark later will be visible.")}{" "}
+            {tr("Make sure you are not sharing or recording your screen.")}
           </p>
           <div className="flex justify-end gap-2">
             <Button variant="primary" autoFocus onClick={() => setConfirm(false)}>
-              Keep hidden
+              {tr("Keep hidden")}
             </Button>
             <Button
               variant="danger"
@@ -154,7 +177,7 @@ function AnonToggle() {
                 await setAnonymous({ enabled: false });
               }}
             >
-              Turn off
+              {tr("Turn off")}
             </Button>
           </div>
         </div>
@@ -185,7 +208,8 @@ export function Logo({ size = 18 }: { size?: number }) {
   );
 }
 
-const NAV: { view: View; label: string; icon: ReactNode; key: string }[] = [
+/** `label` is the English name: show it with `tr(n.label)`. */
+const NAV: { view: View; label: TextKey; icon: ReactNode; key: string }[] = [
   { view: "dashboard", label: "Dashboard", icon: <LayoutDashboard size={16} />, key: "1" },
   { view: "tasks", label: "Tasks", icon: <ListTodo size={16} />, key: "2" },
   { view: "projects", label: "Projects", icon: <FolderKanban size={16} />, key: "3" },
@@ -258,8 +282,8 @@ export function Sidebar() {
       {/* The tab on the edge: folds the sidebar away or brings it back. */}
       <button
         onClick={toggle}
-        data-tip={collapsed ? "Show the sidebar (Tab)" : "Hide the sidebar (Tab)"}
-        aria-label={collapsed ? "Show the sidebar" : "Hide the sidebar"}
+        data-tip={collapsed ? tr("Show the sidebar (Tab)") : tr("Hide the sidebar (Tab)")}
+        aria-label={collapsed ? tr("Show the sidebar") : tr("Hide the sidebar")}
         aria-expanded={!collapsed}
         className="absolute left-full top-1/2 z-40 flex h-12 w-3.5 -translate-y-1/2 items-center justify-center rounded-r-md border border-l-0 border-line-soft bg-panel text-faint transition-[color,width] hover:w-4 hover:text-text"
       >
@@ -277,7 +301,7 @@ export function Sidebar() {
               className="group flex h-8.5 w-full items-center gap-2 rounded-lg bg-accent px-3 text-sm font-semibold text-accent-ink transition-[filter,transform] hover:brightness-110 active:scale-[0.98]"
             >
               <Plus size={16} strokeWidth={2.5} className="transition-transform group-hover:rotate-90" />
-              New task
+              {tr("New task")}
               <span className="ml-auto text-[11px] font-medium opacity-60">Ctrl N</span>
             </button>
           </div>
@@ -301,10 +325,10 @@ export function Sidebar() {
                   >
                     {active && <motion.span layoutId="nav-active" className="absolute inset-0 rounded-lg bg-raised border border-line" transition={spring} />}
                     <span className="relative">{n.icon}</span>
-                    <span className="relative flex-1 text-left">{n.label}</span>
+                    <span className="relative flex-1 text-left">{tr(n.label)}</span>
                     {n.view === "tasks" && counts.tasks > 0 && (
                       <span className={clsx("relative tabular text-xs", counts.overdue ? "text-p1" : "text-faint")}>
-                        {counts.overdue ? `${counts.overdue} late` : counts.tasks}
+                        {counts.overdue ? tr("{overdue} late", { overdue: counts.overdue }) : counts.tasks}
                       </span>
                     )}
                     {n.view === "agents" && (
@@ -319,7 +343,7 @@ export function Sidebar() {
           </div>
 
           <div className="mt-5 flex items-center justify-between px-5 pb-1.5">
-            <span className="text-xs font-medium text-faint">Projects in play</span>
+            <span className="text-xs font-medium text-faint">{tr("Projects in play")}</span>
           </div>
           <div className="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto px-2 pb-2">
             {live.map((p) => {
@@ -341,7 +365,7 @@ export function Sidebar() {
                 </button>
               );
             })}
-            {live.length === 0 && <p className="px-3 py-2 text-xs text-faint">Active projects appear here.</p>}
+            {live.length === 0 && <p className="px-3 py-2 text-xs text-faint">{tr("Active projects appear here.")}</p>}
           </div>
 
           <div className="flex flex-col gap-px border-t border-line-soft p-2">
@@ -352,7 +376,7 @@ export function Sidebar() {
                 route.view === "support" ? "bg-raised text-text" : "text-muted hover:bg-hover/60 hover:text-text",
               )}
             >
-              <Heart size={16} className={clsx("transition-colors", route.view === "support" ? "text-p1" : "group-hover:text-p1")} /> Support the project
+              <Heart size={16} className={clsx("transition-colors", route.view === "support" ? "text-p1" : "group-hover:text-p1")} />{" "}{tr("Support the project")}
             </button>
             <button
               onClick={() => go({ view: "settings" })}
@@ -361,7 +385,7 @@ export function Sidebar() {
                 route.view === "settings" ? "bg-raised text-text" : "text-muted hover:bg-hover/60 hover:text-text",
               )}
             >
-              <Settings size={16} /> Settings
+              <Settings size={16} />{" "}{tr("Settings")}
             </button>
           </div>
         </nav>

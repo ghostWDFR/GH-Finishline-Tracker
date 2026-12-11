@@ -279,7 +279,8 @@ pub async fn mcp_new_token(state: S<'_>) -> R<Value> {
 }
 
 #[tauri::command]
-pub fn save_preferences(state: S, theme: Option<String>, editor_command: Option<String>, tasks_view: Option<String>, spending_chart: Option<String>, sidebar_collapsed: Option<bool>, hidden_columns: Option<Vec<String>>) -> R<()> {
+#[allow(clippy::too_many_arguments)]
+pub fn save_preferences(app: AppHandle, state: S, theme: Option<String>, language: Option<String>, editor_command: Option<String>, tasks_view: Option<String>, spending_chart: Option<String>, sidebar_collapsed: Option<bool>, hidden_columns: Option<Vec<String>>) -> R<()> {
     {
         let mut s = state.settings.write();
         if let Some(v) = hidden_columns {
@@ -310,9 +311,20 @@ pub fn save_preferences(state: S, theme: Option<String>, editor_command: Option<
         if let Some(t) = theme {
             s.theme = t;
         }
+        if let Some(l) = language.clone() {
+            if !crate::i18n::LANGUAGES.contains(&l.as_str()) {
+                return Err(format!("Unknown language \"{l}\". Use one of: {}.", crate::i18n::LANGUAGES.join(", ")));
+            }
+            s.language = l;
+        }
         if let Some(e) = editor_command {
             s.editor_command = e;
         }
+    }
+    if language.is_some() && crate::tray::active(&app) {
+        // The tray menu is built once, so it is built again with the new texts.
+        crate::tray::apply(&app, false)?;
+        crate::tray::apply(&app, true)?;
     }
     state.save_settings().map_err(err)
 }
