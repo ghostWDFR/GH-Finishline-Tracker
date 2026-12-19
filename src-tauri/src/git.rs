@@ -136,6 +136,48 @@ pub fn recent_commits(dir: &Path, limit: usize, since: Option<&str>) -> Result<V
     Ok(out.lines().map(parse_log_line).filter(|v| !v.is_null()).collect())
 }
 
+/// One commit with its whole message (read-only).
+pub struct Message {
+    pub hash: String,
+    pub date: String,
+    pub subject: String,
+    pub text: String,
+}
+
+/// The last `limit` commits with their whole messages (read-only).
+pub fn commit_messages(dir: &Path, limit: usize) -> Result<Vec<Message>> {
+    if !is_repo(dir) {
+        bail!("not a git repository: {}", dir.display());
+    }
+    let n = format!("-n{}", limit.clamp(1, 1000));
+    let out = git(dir, &["log", n.as_str(), "--format=%H%x1f%cs%x1f%s%x1f%B%x1e"])?;
+    Ok(out
+        .split('\u{1e}')
+        .filter_map(|rec| {
+            let f: Vec<&str> = rec.trim_start_matches(['\n', '\r']).splitn(4, '\u{1f}').collect();
+            (f.len() == 4 && !f[0].is_empty()).then(|| Message { hash: f[0].to_string(), date: f[1].to_string(), subject: f[2].to_string(), text: f[3].to_string() })
+        })
+        .collect())
+}
+
+/// Ids a commit message says it closes: "closes <id>", "fixes <id>", "resolves <id>", "done <id>"
+/// (any case, other forms of the verbs too, an optional `#` or `:`). Only the ids in `known` count,
+/// so ordinary words after the verb are never taken for a task.
+pub fn closed_ids<'a>(message: &str, known: &std::collections::HashSet<&'a str>) -> Vec<&'a str> {
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let re = RE.get_or_init(|| regex::Regex::new(r"(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|done)\b\s*:?\s*#?([A-Za-z0-9][A-Za-z0-9._-]*)").unwrap());
+    let mut out = Vec::new();
+    for c in re.captures_iter(message) {
+        let id = c[1].trim_end_matches(['.', '-', '_']);
+        if let Some(k) = known.iter().find(|k| k.eq_ignore_ascii_case(id)) {
+            if !out.contains(k) {
+                out.push(*k);
+            }
+        }
+    }
+    out
+}
+
 /// Commits per day since `since` (YYYY-MM-DD), as `{"2026-12-01": 3, …}` (read-only).
 pub fn commit_days(dir: &Path, since: &str) -> Result<Value> {
     if !is_repo(dir) {
@@ -331,6 +373,16 @@ pub fn ws_set_remote(dir: &Path, url: &str) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn commit_messages_name_the_tasks_they_close() {
+        let known: std::collections::HashSet<&str> = ["task-g-001", "task-app-012"].into_iter().collect();
+        assert_eq!(super::closed_ids("Fix export. Closes task-g-001", &known), vec!["task-g-001"]);
+        assert_eq!(super::closed_ids("fixes #TASK-APP-012, resolved: task-g-001.", &known), vec!["task-app-012", "task-g-001"]);
+        assert!(super::closed_ids("Close the menu; fix layout", &known).is_empty());
+        assert!(super::closed_ids("mentions task-g-001 without a verb", &known).is_empty());
+    }
+
     /// Manual: FL_REPOS="D:/a;D:/b" cargo test -- --ignored remote_check_real --nocapture
     #[test]
     #[ignore]

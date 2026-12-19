@@ -46,6 +46,32 @@ pub struct Entry {
     pub changes: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// The claim key the call was made with (`claim_task`), so the calls of one piece of work can
+    /// be followed, also when several subagents share one connection and one name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claim: Option<String>,
+    /// The label given to that claim (e.g. `backend-1`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+/// The claim key and label of a call: the key it passed (or the one `claim_task` gave), and the
+/// label of that claim as the task's file holds it. Both empty for a call without a claim.
+pub fn claim_of(ws: &crate::workspace::Workspace, tool: &str, args: &Value, result: Option<&Value>) -> (Option<String>, Option<String>) {
+    let text = |v: Option<&Value>| v.and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+    let gives = matches!(tool, "claim_task" | "next_task");
+    let key = text(args.get("claim")).or_else(|| if gives { text(result.and_then(|r| r.get("claim"))) } else { None });
+    let Some(key) = key else { return (None, None) };
+    let label = if gives {
+        text(args.get("label"))
+    } else {
+        None
+    }
+    .or_else(|| {
+        let task = ws.find(args.get("id").or_else(|| result?.get("claimed"))?.as_str()?).ok()?;
+        (task.str("claim") == Some(key.as_str())).then(|| task.str("claim_label").map(str::to_string)).flatten()
+    });
+    (Some(key), label)
 }
 
 /// One day in the overview.
@@ -174,6 +200,14 @@ pub fn describe(tool: &str, args: &Value, result: &Value) -> Vec<String> {
         let to = r.get("project").and_then(Value::as_str).unwrap_or("global tasks");
         out.push(format!("Moved {} to {}", record(r), to));
     }
+    if let Some(id) = result.get("claimed").and_then(Value::as_str) {
+        let by = result.get("claimed_by").and_then(Value::as_str).unwrap_or("an agent");
+        let until = result.get("claim_until").and_then(Value::as_str).unwrap_or("").replace('T', " ");
+        out.push(format!("Claimed {id} for {by} until {until}"));
+    }
+    if let Some(id) = result.get("released").and_then(Value::as_str) {
+        out.push(format!("Released {id}"));
+    }
     if let Some(r) = result.get("archived") {
         out.push(format!("Archived {}", record(r)));
     }
@@ -186,6 +220,9 @@ pub fn describe(tool: &str, args: &Value, result: &Value) -> Vec<String> {
         if let Some(n) = result.get("released_tasks").and_then(Value::as_array).map(Vec::len).filter(|n| *n > 0) {
             out.push(format!("{n} task(s) left the group and stay outside groups"));
         }
+    }
+    if let Some(id) = result.get("group_deleted").and_then(|g| g.get("id")).and_then(Value::as_str) {
+        out.push(format!("Deleted the group {id}: its last open task left it"));
     }
     if tool == "move_task_group" {
         let n = result.get("moved_tasks").and_then(Value::as_u64).unwrap_or(0);
@@ -276,7 +313,21 @@ mod tests {
     use serde_json::json;
 
     fn entry(time: &str, agent: &str, tool: &str, ok: bool, write: bool) -> Entry {
-        Entry { time: time.into(), agent: agent.into(), client: None, transport: "http".into(), tool: tool.into(), ok, write, args: Map::new(), changes: Vec::new(), error: None }
+        Entry { time: time.into(), agent: agent.into(), client: None, transport: "http".into(), tool: tool.into(), ok, write, args: Map::new(), changes: Vec::new(), error: None, claim: None, label: None }
+    }
+
+    #[test]
+    fn calls_with_a_claim_carry_its_key_and_label() {
+        let d = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let ws = crate::workspace::Workspace::open(d.path()).unwrap();
+        ws.initialize("T").unwrap();
+        let id = ws.create("task", serde_json::json!({"title": "Work"}).as_object().unwrap().clone(), "").unwrap().id;
+        let c = ws.claim_task(&id, "Claude", Some("backend-1"), None).unwrap();
+        let given = serde_json::json!({"claim": c.key});
+        assert_eq!(claim_of(&ws, "claim_task", &serde_json::json!({"id": id, "label": "backend-1"}), Some(&given)), (Some(c.key.clone()), Some("backend-1".into())));
+        assert_eq!(claim_of(&ws, "update_task", &serde_json::json!({"id": id, "claim": c.key}), None), (Some(c.key.clone()), Some("backend-1".into())));
+        assert_eq!(claim_of(&ws, "update_task", &serde_json::json!({"id": id, "claim": "c-other"}), None), (Some("c-other".into()), None));
+        assert_eq!(claim_of(&ws, "update_task", &serde_json::json!({"id": id}), None), (None, None));
     }
 
     #[test]

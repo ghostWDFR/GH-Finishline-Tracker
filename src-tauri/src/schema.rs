@@ -32,6 +32,8 @@ pub const REPOSITORY_NAME_MAX: usize = 60;
 pub const SUB_STATUSES: &[&str] = &["active", "paused", "cancelled", "archived"];
 pub const BILLING_PERIODS: &[&str] = &["weekly", "monthly", "quarterly", "yearly", "custom"];
 
+/// How often a recurring task comes back (`repeat`): its next copy is made when it is closed.
+pub const TASK_REPEATS: &[&str] = &["daily", "weekly", "monthly", "yearly"];
 pub const MILESTONE_STATUSES: &[&str] = &["planned", "active", "done", "dropped"];
 pub const REPORT_KINDS: &[&str] = &["review", "analysis", "priority-review", "tech-debt", "docs-gap", "summary", "other"];
 
@@ -52,6 +54,7 @@ pub fn allowed(kind: &str, field: &str) -> Option<&'static [&'static str]> {
         ("task", "priority") => TASK_PRIORITIES,
         ("task", "color") | ("group", "color") => TASK_COLORS,
         ("task", "icon") => TASK_ICONS,
+        ("task", "repeat") => TASK_REPEATS,
         ("group", "column") => TASK_STATUSES,
         ("subscription", "status") => SUB_STATUSES,
         ("subscription", "billing_period") => BILLING_PERIODS,
@@ -181,10 +184,14 @@ pub fn reference() -> Value {
                     "color": {"values": TASK_COLORS, "meaning": "optional colour of the task card, chosen by the owner; it carries no status or priority"},
                     "icon": {"values": TASK_ICONS, "meaning": "optional icon that shows what kind of work the task is"},
                     "group": "id of the task group (folder) the task is kept in; optional",
+                    "repeat": {"values": TASK_REPEATS, "meaning": "a recurring task: when it is set to done, its next copy is made in To do with the due date one period later (after today); `repeated_as` on the closed one names the copy"},
+                    "milestone": "id of the milestone the task belongs to; optional. With the rule all_milestone_tasks_done → close_milestone (Rules.md) the milestone is closed when all its tasks are done",
+                    "priority_raised": "date a rule raised the priority of the overdue task (Rules.md); set by the program",
                     "created": "date", "updated": "date", "due": "date", "tags": "list",
                     "completed": "date the task was closed; set automatically when status becomes done, removed when it is reopened",
                     "estimate": "free text, e.g. 2h, 3d", "depends_on": "list of task ids",
                     "order": "number, sort order inside a status column",
+                    "claimed_by": "agent working on the task (claim_task); with claimed_at, claim_until and the key `claim`. Set only by claim_task / release_task; a claim after claim_until is free; removed when the task becomes done or archived",
                     "refs": "list of related branches, commits, issues, PRs or file paths"
                 }
             },

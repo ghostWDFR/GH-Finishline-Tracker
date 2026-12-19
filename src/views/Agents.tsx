@@ -60,6 +60,7 @@ export function Agents() {
   const anon = useAnon();
   const mcp = info?.mcp;
   const [client, setClient] = useState<Client>("claude");
+  const [rulesFor, setRulesFor] = useState<"mcp" | "cli">("mcp");
   // STDIO needs no server, so it is offered first until the HTTP server is running.
   const [transport, setTransport] = useState<"http" | "stdio">(mcp?.running ? "http" : "stdio");
   const [askToken, setAskToken] = useState(false);
@@ -210,6 +211,27 @@ export function Agents() {
             </div>
           </Panel>
 
+          {/* Rules for agents that work at the same time */}
+          <Panel title={tr("Rules for agents working in parallel")}>
+            <div className="space-y-4 px-5 pb-5">
+              <p className="text-sm text-muted">{tr("Several agents or subagents on one workspace: paste this into your CLAUDE.md or AGENTS.md, so each one claims a task before working on it and no two work on the same task.")}</p>
+              <Segmented
+                size="sm"
+                value={rulesFor}
+                onChange={setRulesFor}
+                options={[
+                  { value: "mcp", label: tr("MCP tools") },
+                  { value: "cli", label: tr("Command line") },
+                ]}
+              />
+              <AnimatePresence mode="wait">
+                <motion.div key={rulesFor} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.15 }}>
+                  <Snippet text={rulesFor === "mcp" ? parallelRulesMcp : parallelRulesCli(exe)} note={tr("The text is in English: agents read it.")} />
+                </motion.div>
+              </AnimatePresence>
+            </div>
+          </Panel>
+
           {/* Prompts */}
           <Panel title={tr("Things to ask your agent")}>
             <div className="space-y-2 px-5 pb-5">
@@ -302,10 +324,55 @@ export function Agents() {
   );
 }
 
+/**
+ * Rules for agents that work on one workspace at the same time (claim_task). Agents read them, so
+ * they stay English; they name no folder, project or tool of the owner.
+ */
+const parallelRulesMcp = `## Working in parallel on the GH Finishline Tracker workspace
+
+Several agents and subagents may work on this workspace at the same time (finishline MCP server).
+
+- Take work with \`next_task\` (pass a short \`label\`; a subagent uses its own, e.g.
+  \`backend-1\`). It gives the most important ready task, already claimed for you and in progress,
+  with its claim key. \`task: null\` means nothing is ready: stop and say so.
+- To work on a task you were given by name, claim it with \`claim_task\` (its \`id\` and your
+  \`label\`). If it is refused, the task is taken: do not work on it.
+- Pass the claim key as \`claim\` with every \`update_task\`, \`move_task\` and \`archive_task\` of
+  that task. Each use extends the claim by 30 minutes; a claim unused for 30 minutes runs out.
+- When your work on the task is finished, set it to \`review\` (the owner checks it and sets
+  \`done\`) with the key, then call \`release_task\`.
+- Pass \`expected_version\` from your last read when you change a record. If the change is refused
+  as a conflict, read the record again and redo the change.
+- A subagent given a task by its parent works with the parent's claim key, or claims the task
+  itself with its own label.`;
+
+const parallelRulesCli = (exe: string) => `## Working in parallel on the GH Finishline Tracker workspace
+
+Several agents and subagents may work on this workspace at the same time, through the command
+line of GH Finishline Tracker: \`"${exe}" --cli <command> [options]\`.
+
+- \`--cli help\` lists the commands; \`--cli help <command>\` explains one and its options.
+- Run every command with \`FINISHLINE_AGENT=<agent>/<label>\` (e.g. \`claude/backend-1\`), so the
+  agent log tells subagents apart.
+- Take work with \`--cli next_task --label <label>\`: it prints the most important ready task,
+  already claimed for you and in progress, with the key in \`claim\`. \`"task": null\` means
+  nothing is ready: stop and say so.
+- To work on a task you were given by name: \`--cli claim_task --id <task> --label <label>\`. If
+  it is refused, the task is taken: do not work on it.
+- Pass \`--claim <key>\` with every \`update_task\`, \`move_task\` and \`archive_task\` of that task,
+  e.g. \`--cli update_task --id <task> --claim <key> --status review\`. Each use extends the claim
+  by 30 minutes; a claim unused for 30 minutes runs out.
+- When your work on the task is finished, set it to review (the owner checks it and sets done),
+  then release it: \`--cli release_task --id <task> --claim <key>\`.
+- Pass \`--expected_version\` from your last read when you change a record; after a conflict,
+  read the record again and redo the change.
+- Exit codes: 0 done (JSON on stdout); 1 refused or failed (\`{"error": …}\` on stderr, e.g. the
+  task is claimed by another agent: take another task); 2 the command line is wrong.`;
+
 const TOOL_GROUPS: { name: TextKey; tools: [string, boolean][] }[] = [
   { name: "Workspace", tools: [["get_workspace_info", false], ["get_schema", false], ["search_workspace", false], ["get_record", false]] },
   { name: "Projects", tools: [["list_projects", false], ["get_project", false], ["get_project_summary", false], ["create_project", true], ["update_project", true]] },
-  { name: "Tasks", tools: [["list_tasks", false], ["get_task", false], ["create_task", true], ["update_task", true], ["move_task", true], ["archive_task", true], ["list_task_groups", false], ["get_task_group", false], ["create_task_group", true], ["update_task_group", true], ["move_task_group", true], ["delete_task_group", true]] },
+  { name: "Tasks", tools: [["list_tasks", false], ["get_task", false], ["create_task", true], ["update_task", true], ["move_task", true], ["archive_task", true], ["next_task", true], ["claim_task", true], ["release_task", true], ["list_task_groups", false], ["get_task_group", false], ["create_task_group", true], ["update_task_group", true], ["move_task_group", true], ["delete_task_group", true]] },
   { name: "Subscriptions", tools: [["list_subscriptions", false], ["get_subscription_summary", false], ["get_subscription_spending", false], ["create_subscription", true], ["update_subscription", true]] },
   { name: "Income", tools: [["list_income", false], ["get_income_summary", false], ["create_income", true], ["update_income", true]] },
   { name: "Expenses", tools: [["list_expenses", false], ["get_expense_summary", false], ["create_expense", true], ["update_expense", true]] },

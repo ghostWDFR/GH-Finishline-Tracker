@@ -68,6 +68,14 @@ pub struct Settings {
     pub notify_payment_days: u32,
     /// A notice when an agent wrote a report while the window was not in front.
     pub notify_reports: bool,
+    /// A notice when a task moves into Review, from an agent or another program (`state.rs`).
+    pub notify_review: bool,
+    /// Per workspace (the key is its folder, as in `workspace`): projects whose notices are off.
+    /// Nothing else about them changes; agents work on them as before.
+    pub muted_projects: std::collections::BTreeMap<String, Vec<String>>,
+    /// Global hotkey of the quick entry window (`quick.rs`), e.g. `Ctrl+Alt+Space`. Empty: off,
+    /// as it is until the owner chooses one: listening to keys outside the window must be asked for.
+    pub quick_entry_shortcut: String,
     /// Reminders that were already shown (`reminders::Reminder::key`), so each appears once.
     pub reminders_shown: Vec<String>,
 }
@@ -98,6 +106,9 @@ impl Default for Settings {
             notify_tasks: true,
             notify_payments: true,
             notify_payment_days: 1,
+            quick_entry_shortcut: String::new(),
+            notify_review: true,
+            muted_projects: Default::default(),
             notify_reports: true,
             reminders_shown: Vec::new(),
         }

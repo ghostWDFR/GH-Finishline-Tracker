@@ -48,7 +48,11 @@ export function TitleBar() {
   const lastExternal = useStore((s) => s.lastExternal);
   const fresh = Date.now() - lastExternal < 4000;
   return (
-    <div className="drag relative z-50 flex h-10 shrink-0 items-center border-b border-line-soft bg-panel pl-3" onDoubleClick={() => win.toggleMaximize()}>
+    // The title bar is dragged through Tauri (`data-tauri-drag-region`, which also maximizes on a
+    // double click), not through CSS `-webkit-app-region`: WebView2 hands such a region to Windows
+    // as the window frame and updates it on every repaint, so on some systems a theme change made
+    // the window jump in size and stall. Buttons inside the bar do not start a drag.
+    <div data-tauri-drag-region="deep" className="relative z-50 flex h-10 shrink-0 items-center border-b border-line-soft bg-panel pl-3">
       <div className="flex min-w-0 items-center gap-2.5 w-[300px]">
         <Logo />
         <span className="display whitespace-nowrap text-sm font-semibold tracking-tight">GH Finishline Tracker</span>
@@ -56,14 +60,14 @@ export function TitleBar() {
       </div>
       <button
         onClick={() => setPalette(true)}
-        className="no-drag mx-auto flex h-7 w-[380px] items-center gap-2 rounded-lg border border-line bg-bg px-2.5 text-sm text-faint hover:border-faint hover:text-muted transition-colors"
+        className="mx-auto flex h-7 w-[380px] items-center gap-2 rounded-lg border border-line bg-bg px-2.5 text-sm text-faint hover:border-faint hover:text-muted transition-colors"
       >
         <Search size={14} />
         <span className="flex-1 text-left">{tr("Search or run a command")}</span>
         <Kbd>Ctrl</Kbd>
         <Kbd>K</Kbd>
       </button>
-      <div className="no-drag flex items-center gap-1 pr-1">
+      <div data-tauri-drag-region="false" className="flex items-center gap-1 pr-1">
         {name && <AnonToggle />}
         <AnimatePresence>
           {fresh && (
@@ -268,7 +272,6 @@ export function Sidebar() {
 
   // Folded away or shown: remembered in settings.json, like the view of the Tasks page.
   const collapsed = useStore((s) => !!s.info?.settings.sidebar_collapsed);
-  const dragging = useStore((s) => s.dragging);
   const still = useReducedMotion();
   const toggle = useStore((s) => s.toggleSidebar);
 
@@ -289,11 +292,10 @@ export function Sidebar() {
       >
         <ChevronLeft size={12} strokeWidth={2.5} className={clsx("transition-transform duration-200", collapsed && "rotate-180")} />
       </button>
-      {/* While a card is held, a folded sidebar lies over the page (the board does not move under
-          the card) so that its archive and delete areas can be reached. */}
-      <div className={clsx("h-full", collapsed && dragging ? "absolute inset-y-0 left-0 z-30 w-[232px] shadow-2xl" : "overflow-hidden")}>
-        <nav className="relative flex h-full w-[232px] shrink-0 flex-col border-r border-line-soft bg-panel" inert={(collapsed && !dragging) || undefined}>
-          {/* While a task card is dragged, the board draws its "archive" and "delete" drop areas here. */}
+      <div className="h-full overflow-hidden">
+        <nav className="relative flex h-full w-[232px] shrink-0 flex-col border-r border-line-soft bg-panel" inert={collapsed || undefined}>
+          {/* While a task card is dragged, the board draws its "archive" and "delete" drop areas
+              here; only while the sidebar is shown. */}
           <div id={SIDEBAR_DROP_ID} className="pointer-events-none absolute inset-0 z-30" />
           <div className="px-3 pt-3">
             <button

@@ -12,6 +12,9 @@ pub mod i18n;
 pub mod importer;
 pub mod mcp;
 pub mod notice;
+pub mod quick;
+pub mod rules;
+pub mod transfer;
 pub mod reminders;
 pub mod repo;
 pub mod schema;
@@ -30,6 +33,8 @@ use tauri::{Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 /// this interval, so a day that begins while the program runs is noticed too.
 const REMINDERS_AFTER_START: Duration = Duration::from_secs(10);
 const REMINDERS_EVERY: Duration = Duration::from_secs(60 * 60);
+/// How often the "if - then" rules look at the workspace (`rules.rs`).
+const RULES_EVERY: Duration = Duration::from_secs(5 * 60);
 
 pub fn run_app() {
     // Before the state loads settings: pick up settings from the v0.1.0 data folder.
@@ -40,6 +45,7 @@ pub fn run_app() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(quick::plugin())
         .manage(state.clone())
         .setup(move |app| {
             let _ = state.app.set(app.handle().clone());
@@ -69,12 +75,26 @@ pub fn run_app() {
             }
             let st = state.clone();
             tauri::async_runtime::spawn(async move { st.restart_mcp().await });
+            let hotkey = state.settings.read().quick_entry_shortcut.clone();
+            if let Err(e) = quick::apply(app.handle(), &hotkey) {
+                eprintln!("{e}");
+            }
             if state.settings.read().close_to_tray {
                 // Without a tray the window simply closes as before.
                 if let Err(e) = tray::apply(app.handle(), true) {
                     eprintln!("{e}");
                 }
             }
+            // The rules the owner switched on run soon after the start and then every few minutes.
+            let st = state.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(REMINDERS_AFTER_START).await;
+                loop {
+                    let st = st.clone();
+                    let _ = tauri::async_runtime::spawn_blocking(move || st.run_rules()).await;
+                    tokio::time::sleep(RULES_EVERY).await;
+                }
+            });
             let st = state.clone();
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(REMINDERS_AFTER_START).await;
@@ -127,6 +147,8 @@ pub fn run_app() {
             commands::rename_repository,
             commands::repo_status,
             commands::repo_commits,
+            commands::repo_task_refs,
+            commands::repo_todo_markers,
             commands::repo_activity,
             commands::repo_remote_check,
             commands::repo_docs,
@@ -142,6 +164,17 @@ pub fn run_app() {
             commands::save_preferences,
             commands::set_background,
             commands::notices,
+            commands::set_quick_entry,
+            commands::set_project_muted,
+            commands::template_info,
+            commands::export_workspace,
+            commands::import_plan,
+            commands::import_apply,
+            commands::template_create,
+            commands::rules_get,
+            commands::rules_set,
+            commands::quick_entry_hide,
+            commands::quick_entry_added,
             commands::notice_dismiss,
             commands::notice_open,
             commands::open_in_editor,

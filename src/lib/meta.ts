@@ -158,7 +158,24 @@ export function isOverdue(t: RecordT): boolean {
   return !!due && isOpenTask(t) && due.slice(0, 10) < today();
 }
 
-export function relDay(date: string): string {
+/**
+ * The exact day in numbers, DD.MM.YYYY (09.12.2026), whatever the language. Every date the
+ * interface writes in words or as "in 3 days" carries it too (`withNum`), so the day, month and
+ * year can always be read directly. Taken from the text of the date, not through `Date`, so the
+ * time zone can never move it to the day before.
+ */
+export function numDate(date: string | Date): string {
+  const p = (n: number) => String(n).padStart(2, "0");
+  if (date instanceof Date) return `${p(date.getDate())}.${p(date.getMonth() + 1)}.${date.getFullYear()}`;
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(date);
+  return m ? `${m[3]}.${m[2]}.${m[1]}` : date;
+}
+
+/** A date in words with its numbers after it: "tomorrow · 20.12.2026". */
+export const withNum = (words: string, date: string | Date) => `${words} · ${numDate(date)}`;
+
+/** The words of `relDay` without the numbers, for places that put the numbers on a line of their own. */
+export function relWords(date: string): string {
   if (!date) return "";
   const d = daysBetween(today(), date.slice(0, 10));
   // "yesterday", "in 5 days", "3 days ago" in the language of the interface.
@@ -166,9 +183,13 @@ export function relDay(date: string): string {
   return new Date(date).toLocaleDateString(LOCALE, { month: "short", day: "numeric" });
 }
 
+export function relDay(date: string): string {
+  return date ? withNum(relWords(date), date) : "";
+}
+
 export function shortDate(date: string): string {
   if (!date) return "";
-  return new Date(date).toLocaleDateString(LOCALE, { month: "short", day: "numeric", year: date.slice(0, 4) === today().slice(0, 4) ? undefined : "numeric" });
+  return withNum(new Date(date).toLocaleDateString(LOCALE, { month: "short", day: "numeric", year: date.slice(0, 4) === today().slice(0, 4) ? undefined : "numeric" }), date);
 }
 
 export function money(amount: number, currency: string): string {
@@ -261,4 +282,32 @@ export function sortProjects(ps: RecordT[]): RecordT[] {
 export function taskRank(t: RecordT): number {
   const i = TASK_PRIORITIES.indexOf(str(t, "priority") as (typeof TASK_PRIORITIES)[number]);
   return i < 0 ? 9 : i;
+}
+
+/** How often a recurring task comes back (`repeat`); its next copy is made when it is closed. */
+export const TASK_REPEATS = ["daily", "weekly", "monthly", "yearly"] as const;
+export const repeatLabel: Record<string, string> = lazy({ daily: "Every day", weekly: "Every week", monthly: "Every month", yearly: "Every year" });
+
+/** Fields of an agent's claim on a task (`claim_task`); the owner's Release clears them all. */
+export const CLAIM_FIELDS = ["claimed_by", "claim_label", "claimed_at", "claim_until", "claim"] as const;
+
+/** Local time as the core writes it: `YYYY-MM-DDTHH:MM:SS`. */
+const localIso = (d: Date) => {
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+};
+
+/**
+ * The agent working on a task and until when, while its claim runs. A claim whose end has passed
+ * is free (the agent stopped or crashed) and is not shown.
+ */
+export function claimOf(t: RecordT): { by: string; until: string } | null {
+  const key = str(t, "claim");
+  const until = str(t, "claim_until");
+  if (!key || !until || until <= localIso(new Date())) return null;
+  const at = new Date(until);
+  const sameDay = until.slice(0, 10) === localIso(new Date()).slice(0, 10);
+  const clock = Number.isNaN(at.getTime()) ? until.slice(11, 16) : at.toLocaleTimeString(LOCALE, { hour: "2-digit", minute: "2-digit" });
+  const time = sameDay ? clock : `${numDate(until)} ${clock}`;
+  return { by: str(t, "claimed_by") || "Agent", until: time };
 }

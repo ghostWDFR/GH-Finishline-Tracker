@@ -31,7 +31,11 @@ pub fn context(workspace_override: Option<&str>) -> Result<Ctx> {
         .or(s.workspace.clone())
         .ok_or_else(|| anyhow!("no workspace configured: pass --workspace <folder>, or open the app once and choose a workspace folder"))?;
     let ws = Workspace::open(std::path::Path::new(&path))?;
-    Ok(Ctx { ws: Arc::new(ws), approved_repos: s.approved_repos.iter().map(|r| norm_repo(r)).collect() })
+    let agent = Some(match cli_client() {
+        Some(c) => crate::agent_log::agent_name(Some(&c)),
+        None => "Command line".into(),
+    });
+    Ok(Ctx { ws: Arc::new(ws), approved_repos: s.approved_repos.iter().map(|r| norm_repo(r)).collect(), agent })
 }
 
 /// A mistake in the command line (exit code 2), as opposed to a failed command (exit code 1).
@@ -276,6 +280,10 @@ fn execute(tokens: &[String], workspace: Option<&str>) -> Result<Output> {
             let args = build_args(&def, &tokens[1..])?;
             let ctx = context(workspace)?;
             let name = def["name"].as_str().unwrap_or("");
+            // The running program logs the call itself, shows it in the live feed and gives its notices.
+            if let Some(outcome) = through_app(&ctx, name, &args) {
+                return Ok(Output::Json(outcome?));
+            }
             let outcome = tools::call(&ctx, name, &args);
             log_call(&ctx, name, &args, &outcome);
             Ok(Output::Json(outcome?))
@@ -299,10 +307,77 @@ fn cli_client() -> Option<String> {
     None
 }
 
+/// Runs a command through the running program when it can: the program is open, its MCP server
+/// was started by the owner and it has the same workspace open. The call then goes through the
+/// program's own MCP server, so it is in the live feed of the Agents page and gives its notices.
+/// Otherwise (`None`) the command works on the files directly, as before. The answer is the same
+/// both ways, and so is the exit code.
+fn through_app(ctx: &Ctx, name: &str, args: &Value) -> Option<Result<Value>> {
+    let s = settings::load();
+    if !s.mcp_enabled || s.mcp_token.is_empty() {
+        return None;
+    }
+    through_server(ctx, s.mcp_port, &s.mcp_token, name, args)
+}
+
+fn through_server(ctx: &Ctx, port: u16, token: &str, name: &str, args: &Value) -> Option<Result<Value>> {
+    use std::time::Duration;
+    let base = format!("http://127.0.0.1:{port}");
+    let http = ureq::AgentBuilder::new().timeout_connect(Duration::from_millis(400)).build();
+    // First, without the token: is it our program, with this workspace open?
+    let read = |r: ureq::Response| r.into_string().ok().and_then(|t| serde_json::from_str::<Value>(&t).ok());
+    let health = read(http.get(&format!("{base}/")).timeout(Duration::from_secs(2)).call().ok()?)?;
+    let ours = health.get("name").and_then(Value::as_str) == Some(crate::mcp::SERVER_NAME)
+        && health.get("workspace").and_then(Value::as_str) == Some(crate::mcp::http::workspace_fingerprint(&ctx.ws.root).as_str());
+    if !ours {
+        return None;
+    }
+    let post = |session: Option<&str>| {
+        let mut r = http
+            .post(&format!("{base}/mcp"))
+            .set("authorization", &format!("Bearer {token}"))
+            .set(crate::mcp::http::VIA_HEADER, "cli")
+            .set("content-type", "application/json")
+            .timeout(Duration::from_secs(600));
+        if let Some(id) = session {
+            r = r.set("mcp-session-id", id);
+        }
+        r
+    };
+    // The name the program logs the call under: the same one a direct call is logged under.
+    let client = cli_client().unwrap_or_else(|| "Command line".into());
+    let init = post(None)
+        .send_string(
+            &json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+                "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": client, "version": env!("CARGO_PKG_VERSION")}
+            }})
+            .to_string(),
+        )
+        .ok()?;
+    let session = init.header("mcp-session-id").map(str::to_string);
+    // From here the command may have run in the program: it is never run a second time here.
+    let reply = post(session.as_deref()).send_string(&json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": name, "arguments": args}}).to_string());
+    let answer: Value = match reply.map_err(|e| e.to_string()).and_then(|r| r.into_string().map_err(|e| e.to_string())).and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string())) {
+        Ok(v) => v,
+        Err(e) => return Some(Err(anyhow!("the command was sent to the running program, but its answer was lost ({e}); check the result before running it again"))),
+    };
+    let Some(result) = answer.get("result") else {
+        let msg = answer.pointer("/error/message").and_then(Value::as_str).unwrap_or("no answer");
+        return Some(Err(anyhow!("{msg}")));
+    };
+    let text = result.pointer("/content/0/text").and_then(Value::as_str).unwrap_or("");
+    if result.get("isError").and_then(Value::as_bool) == Some(true) {
+        return Some(Err(anyhow!("{}", text.strip_prefix("Error: ").unwrap_or(text))));
+    }
+    let value = result.get("structuredContent").cloned().or_else(|| serde_json::from_str(text).ok()).unwrap_or(Value::Null);
+    Some(Ok(value))
+}
+
 /// A command is written to the day's agent log like an MCP call (`agent_log.rs`).
 fn log_call(ctx: &tools::Ctx, name: &str, args: &Value, outcome: &Result<Value>) {
     let client = cli_client();
     let write = tools::is_write(name);
+    let (claim, label) = crate::agent_log::claim_of(&ctx.ws, name, args, outcome.as_ref().ok());
     let entry = crate::agent_log::Entry {
         time: crate::fsutil::now_iso(),
         agent: if client.is_some() { crate::agent_log::agent_name(client.as_deref()) } else { "Command line".into() },
@@ -317,6 +392,8 @@ fn log_call(ctx: &tools::Ctx, name: &str, args: &Value, outcome: &Result<Value>)
             _ => Vec::new(),
         },
         error: outcome.as_ref().err().map(|e| e.to_string().chars().take(500).collect()),
+        claim,
+        label,
     };
     if let Err(e) = crate::agent_log::append(&ctx.ws.root, &entry) {
         eprintln!("the agent log could not be written: {e}");
@@ -452,6 +529,53 @@ mod console {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The program's side of a routed command: its MCP server with one workspace open.
+    struct App(Arc<Workspace>);
+    impl crate::mcp::Host for App {
+        fn context(&self) -> Result<Ctx> {
+            Ok(Ctx { ws: self.0.clone(), approved_repos: vec![], agent: None })
+        }
+        fn record(&self, _activity: crate::mcp::Activity) {}
+        fn workspace_changed(&self) {}
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn commands_go_through_the_running_program_and_answer_the_same() {
+        let d = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let ws = Arc::new(Workspace::open(d.path()).unwrap());
+        ws.initialize("T").unwrap();
+        let server = crate::mcp::http::start(Arc::new(App(ws.clone())), 0, "tok".into()).await.unwrap();
+        let port = server.port;
+        let ctx = Ctx { ws: ws.clone(), approved_repos: vec![], agent: Some("Command line".into()) };
+        let (routed, direct, routed_err, direct_err, wrong_token, other_ws) = tokio::task::spawn_blocking(move || {
+            let created = through_server(&ctx, port, "tok", "create_task", &json!({"title": "Through the app"})).unwrap().unwrap();
+            let id = created["created"]["id"].as_str().unwrap().to_string();
+            let routed = through_server(&ctx, port, "tok", "get_task", &json!({"id": id})).unwrap().unwrap();
+            let direct = tools::call(&ctx, "get_task", &json!({"id": id})).unwrap();
+            let routed_err = through_server(&ctx, port, "tok", "update_task", &json!({"id": "task-nope", "priority": "high"})).unwrap().unwrap_err().to_string();
+            let direct_err = tools::call(&ctx, "update_task", &json!({"id": "task-nope", "priority": "high"})).unwrap_err().to_string();
+            // A wrong token or another workspace: the command works on the files directly.
+            let wrong_token = through_server(&ctx, port, "nope", "list_tasks", &json!({})).is_none();
+            let d2 = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+            let other = Ctx { ws: Arc::new(Workspace::open(d2.path()).unwrap()), approved_repos: vec![], agent: None };
+            let other_ws = through_server(&other, port, "tok", "list_tasks", &json!({})).is_none();
+            (routed, direct, routed_err, direct_err, wrong_token, other_ws)
+        })
+        .await
+        .unwrap();
+        server.stop();
+        assert_eq!(routed, direct);
+        assert_eq!(routed_err, direct_err);
+        assert!(wrong_token && other_ws);
+        // The program wrote one line per routed call, with the transport `cli-app`.
+        let log = crate::agent_log::read_day(d.path(), &crate::fsutil::today()).unwrap();
+        assert_eq!(log.len(), 3, "{log:?}");
+        assert!(log.iter().all(|e| e.transport == "cli-app"));
+        // The program is closed: nothing answers, the command works on the files directly.
+        let ctx = Ctx { ws, approved_repos: vec![], agent: None };
+        assert!(tokio::task::spawn_blocking(move || through_server(&ctx, port, "tok", "list_tasks", &json!({})).is_none()).await.unwrap());
+    }
 
     fn toks(s: &[&str]) -> Vec<String> {
         s.iter().map(|x| x.to_string()).collect()

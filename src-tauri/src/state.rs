@@ -30,6 +30,8 @@ pub struct AppState {
     pub mcp_error: Mutex<Option<String>>,
     pub notices: Notices,
     watcher: Mutex<Option<Watcher>>,
+    /// The status of every task as last seen, to tell when one moves into Review (`sync_statuses`).
+    statuses: Mutex<std::collections::HashMap<String, String>>,
 }
 
 impl AppState {
@@ -43,6 +45,7 @@ impl AppState {
             mcp_error: Mutex::new(None),
             notices: Notices::default(),
             watcher: Mutex::new(None),
+            statuses: Mutex::new(Default::default()),
         })
     }
 
@@ -63,6 +66,12 @@ impl AppState {
     /// Open a workspace, remember it and start watching it.
     pub fn open_workspace(self: &Arc<Self>, path: &Path) -> Result<Arc<Workspace>> {
         let ws = Arc::new(Workspace::open(path)?);
+        // Every workspace the program opens gets its permanent id (export and import need it).
+        if Workspace::is_initialized(&ws.root) {
+            if let Err(e) = ws.ensure_id() {
+                eprintln!("could not give the workspace an id: {e}");
+            }
+        }
         let root = crate::fsutil::display(&ws.root);
         {
             let mut s = self.settings.write();
@@ -73,6 +82,9 @@ impl AppState {
         }
         self.save_settings()?;
         *self.workspace.write() = Some(ws.clone());
+        self.statuses.lock().clear();
+        // What is in Review now was there before: remembered without a notice.
+        self.sync_statuses(false);
         self.watch(ws.clone());
         Ok(ws)
     }
@@ -102,6 +114,7 @@ impl AppState {
                 paths.sort();
                 paths.dedup();
                 state.emit(EV_CHANGED, json!({"paths": paths, "source": "external"}));
+                state.sync_statuses(true);
             }
         });
         match deb {
@@ -117,8 +130,102 @@ impl AppState {
 
     /// Shows a notice in the corner of the screen; a click on it opens `view` in the main window.
     pub fn notify(&self, title: String, text: String, view: Option<&str>) {
+        self.notify_to(title, text, view.map(str::to_string));
+    }
+
+    /// `view` may name one record too: `tasks:<id>` opens that task.
+    pub fn notify_to(&self, title: String, text: String, view: Option<String>) {
         if let Some(app) = self.app.get() {
-            self.notices.push(app, title, text, view.map(str::to_string));
+            self.notices.push(app, title, text, view);
+        }
+    }
+
+    /// Projects of the open workspace whose notices the owner turned off.
+    pub fn muted_projects(&self) -> std::collections::HashSet<String> {
+        let s = self.settings.read();
+        s.workspace.as_ref().and_then(|w| s.muted_projects.get(w)).map(|l| l.iter().cloned().collect()).unwrap_or_default()
+    }
+
+    /// Reads the statuses of all tasks and remembers them. With `notify`, a task that was in
+    /// another status before and is in Review now gets a notice (an agent or another program moved
+    /// it); without, the change is only remembered (the owner did it here, the workspace was
+    /// opened). A task seen for the first time never gives a notice: nothing moved it.
+    pub fn sync_statuses(&self, notify: bool) {
+        let Ok(ws) = self.ws() else { return };
+        let snap = ws.scan();
+        let mut moved = {
+            let mut seen = self.statuses.lock();
+            let (moved, next) = moved_into_review(&seen, &snap.records);
+            *seen = next;
+            moved
+        };
+        let (on, lang, private) = {
+            let s = self.settings.read();
+            (s.notify_review, Lang::of(&s.language), s.anonymous_mode)
+        };
+        if !notify || !on || moved.is_empty() || self.window_in_front() {
+            return;
+        }
+        let muted = self.muted_projects();
+        moved.retain(|t| t.project.as_ref().map(|p| !muted.contains(p)).unwrap_or(true));
+        let Some(first) = moved.first() else { return };
+        let project = |t: &crate::workspace::Record| t.project.as_ref().and_then(|p| snap.records.iter().find(|r| r.kind == "project" && &r.id == p)).map(|p| p.title());
+        let text = if private {
+            lang.review_text(moved.len(), None)
+        } else if moved.len() == 1 {
+            match project(first) {
+                Some(p) => format!("{} · {p}", first.title()),
+                None => first.title(),
+            }
+        } else {
+            lang.review_text(moved.len(), Some(&moved.iter().map(|t| t.title()).collect::<Vec<_>>().join(", ")))
+        };
+        // One task: the notice opens it. Several: the board.
+        let view = if moved.len() == 1 { format!("tasks:{}", first.id) } else { "tasks".to_string() };
+        self.notify_to(lang.review_title().into(), text, Some(view));
+    }
+
+    /// Runs the "if - then" rules the owner switched on (`rules.rs`), writes what they changed to
+    /// the agent log under the name "Rules", and redraws the window with the usual motion.
+    pub fn run_rules(&self) {
+        let Ok(ws) = self.ws() else { return };
+        let done = match crate::rules::run(&ws, &crate::fsutil::today()) {
+            Ok(d) => d,
+            Err(e) => return eprintln!("rules: {e}"),
+        };
+        if done.is_empty() {
+            return;
+        }
+        for a in &done {
+            let mut args = serde_json::Map::new();
+            args.insert("id".into(), json!(a.id));
+            let entry = crate::agent_log::Entry {
+                time: crate::fsutil::now_iso(),
+                agent: "Rules".into(),
+                client: None,
+                transport: "rules".into(),
+                tool: a.rule.clone(),
+                ok: true,
+                write: true,
+                args,
+                changes: vec![a.change.clone()],
+                error: None,
+                claim: None,
+                label: None,
+            };
+            if let Err(e) = crate::agent_log::append(&ws.root, &entry) {
+                eprintln!("the agent log could not be written: {e}");
+            }
+        }
+        self.emit(EV_CHANGED, json!({"paths": [], "source": "agent"}));
+        let raised: Vec<_> = done.iter().filter(|a| a.rule == "raise_priority").collect();
+        if !raised.is_empty() {
+            let (lang, private) = {
+                let s = self.settings.read();
+                (Lang::of(&s.language), s.anonymous_mode)
+            };
+            let names = raised.iter().map(|a| a.title.as_str()).collect::<Vec<_>>().join(", ");
+            self.notify(lang.raised_title().into(), lang.raised_text(raised.len(), (!private).then_some(names.as_str())), Some("tasks"));
         }
     }
 
@@ -133,7 +240,10 @@ impl AppState {
         }
         let Ok(ws) = self.ws() else { return };
         let today = chrono::Local::now().date_naive();
-        let found = reminders::due(&ws.scan().records, today, &options);
+        // Records of projects whose notices are off are not looked at.
+        let muted = self.muted_projects();
+        let records: Vec<_> = ws.scan().records.into_iter().filter(|r| r.project.as_ref().map(|p| !muted.contains(p)).unwrap_or(true)).collect();
+        let found = reminders::due(&records, today, &options);
         let fresh: Vec<reminders::Reminder> = {
             let mut s = self.settings.write();
             s.reminders_shown.retain(|key| reminders::still_relevant(key, today));
@@ -218,13 +328,14 @@ impl Host for StateHost {
         let st = self.0.upgrade().ok_or_else(|| anyhow!("app is shutting down"))?;
         let ws = st.ws().map_err(|_| anyhow!("no workspace is open in GH Finishline Tracker"))?;
         let approved = st.settings.read().approved_repos.iter().map(|r| norm_repo(r)).collect();
-        Ok(mcp::tools::Ctx { ws, approved_repos: approved })
+        Ok(mcp::tools::Ctx { ws, approved_repos: approved, agent: None })
     }
 
     fn record(&self, a: Activity) {
         if let Some(st) = self.0.upgrade() {
             let payload = serde_json::to_value(&a).unwrap_or(Value::Null);
-            if a.ok && a.tool == "create_report" && st.settings.read().notify_reports && !st.window_in_front() {
+            let muted_report = st.muted_projects().iter().any(|p| a.summary.split("  ").any(|part| part == format!("project={p}")));
+            if a.ok && a.tool == "create_report" && st.settings.read().notify_reports && !muted_report && !st.window_in_front() {
                 let lang = Lang::of(&st.settings.read().language);
                 st.notify(lang.new_report().into(), lang.report_written(a.client.as_deref()), Some("reports"));
             }
@@ -240,6 +351,50 @@ impl Host for StateHost {
     fn workspace_changed(&self) {
         if let Some(st) = self.0.upgrade() {
             st.emit(EV_CHANGED, json!({"paths": [], "source": "agent"}));
+            st.sync_statuses(true);
         }
+    }
+}
+
+/// Tasks that are in Review now and were in another status in `seen`, and the statuses to remember
+/// next. With nothing seen yet (a workspace just opened) nothing has moved; a task seen for the
+/// first time has not moved either.
+fn moved_into_review<'a>(seen: &std::collections::HashMap<String, String>, records: &'a [crate::workspace::Record]) -> (Vec<&'a crate::workspace::Record>, std::collections::HashMap<String, String>) {
+    let mut moved = Vec::new();
+    let mut next = std::collections::HashMap::new();
+    for t in records.iter().filter(|r| r.kind == "task") {
+        let now = t.str("status").unwrap_or("todo").to_string();
+        if !seen.is_empty() && now == "review" && seen.get(&t.id).is_some_and(|before| before != "review") {
+            moved.push(t);
+        }
+        next.insert(t.id.clone(), now);
+    }
+    (moved, next)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_move_into_review_counts() {
+        let d = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let ws = Workspace::open(d.path()).unwrap();
+        ws.initialize("T").unwrap();
+        let o = |v: Value| v.as_object().unwrap().clone();
+        let a = ws.create("task", o(json!({"title": "A"})), "").unwrap().id;
+        let b = ws.create("task", o(json!({"title": "B", "status": "review"})), "").unwrap().id;
+        // Opened: what is in Review already gives no notice.
+        let first = ws.scan();
+        let (moved, seen) = moved_into_review(&Default::default(), &first.records);
+        assert!(moved.is_empty());
+        ws.update(&a, o(json!({"status": "review"})), None, None).unwrap();
+        let c = ws.create("task", o(json!({"title": "C", "status": "review"})), "").unwrap().id;
+        let snap = ws.scan();
+        let (moved, seen) = moved_into_review(&seen, &snap.records);
+        assert_eq!(moved.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), vec![a.as_str()], "{b} stayed, {c} is new");
+        // A reload with nothing changed: no second notice.
+        let snap = ws.scan();
+        assert!(moved_into_review(&seen, &snap.records).0.is_empty());
     }
 }

@@ -56,10 +56,16 @@ export interface Settings {
   /** How many days ahead a payment is announced. */
   notify_payment_days: number;
   notify_reports: boolean;
+  /** A notice when a task moves into Review (an agent or another program moved it). */
+  notify_review: boolean;
+  /** Per workspace folder: projects whose notices are off. */
+  muted_projects: Record<string, string[]>;
+  /** Global hotkey of the quick entry window; empty when it is off. */
+  quick_entry_shortcut: string;
 }
 
 /** The tray and notice choices `setBackground` can change; only the fields that are passed change. */
-export type Background = Partial<Pick<Settings, "close_to_tray" | "notify_tasks" | "notify_payments" | "notify_payment_days" | "notify_reports">>;
+export type Background = Partial<Pick<Settings, "close_to_tray" | "notify_tasks" | "notify_payments" | "notify_payment_days" | "notify_reports" | "notify_review">>;
 
 /** A message in the notice window. */
 export interface Notice {
@@ -118,7 +124,7 @@ export interface LogEntry {
   time: string;
   agent: string;
   client?: string;
-  /** "http", "stdio" or "cli". */
+  /** "http", "stdio", "cli", or "cli-app" for a command run through the program. */
   transport: string;
   tool: string;
   ok: boolean;
@@ -127,9 +133,51 @@ export interface LogEntry {
   /** What changed in the workspace, one line per change. */
   changes?: string[];
   error?: string;
+  /** The claim key the call was made with (claim_task), and the label of that claim. */
+  claim?: string;
+  label?: string;
 }
 
 /** One day of the agent log. */
+/** What importing an archive into a folder would do (`transfer.rs`); nothing is written yet. */
+export type ImportPlan =
+  | { case: "create"; folder: string; name: string; files: number }
+  | { case: "update"; folder: string; name: string; added: string[]; changed: string[]; newer_on_disk: string[]; unchanged: number }
+  | { case: "other_workspace"; folder: string; name: string; archive_name: string }
+  | { case: "other_files"; folder: string; suggested: string; name: string };
+
+/** The project template (_Templates/Project tasks.md): the tasks every new project starts with. */
+export interface TemplateInfo {
+  file: string;
+  path: string;
+  exists: boolean;
+  tasks: { title: string; priority?: string; tags?: string[] }[];
+}
+
+/** The "if - then" rules of the workspace (Rules.md). */
+export interface RulesInfo {
+  rules: { when: string; then: string; on: boolean; text: string }[];
+  /** Entries of the file that name no known rule; they do nothing. */
+  unknown: string[];
+  file: string;
+}
+
+/** A commit whose message closes an open task. */
+export interface TaskRef {
+  task: string;
+  hash: string;
+  short: string;
+  date: string;
+  subject: string;
+}
+
+/** A TODO / FIXME / HACK line found in a repository. */
+export interface TodoMarker {
+  path: string;
+  line: number;
+  text: string;
+}
+
 export interface LogDay {
   date: string;
   calls: number;
@@ -276,6 +324,9 @@ export const api = {
   /** Commits per day (`YYYY-MM-DD` → count) since a date. Read-only. */
   repoActivity: (path: string, since: string) => invoke<Record<string, number>>("repo_activity", { path, since }),
   repoCommits: (path: string, limit = 30) => invoke<Commit[]>("repo_commits", { path, limit }),
+  /** Commits that say they close an open task ("closes <id>"): the newest one per task. */
+  repoTaskRefs: (path: string) => invoke<TaskRef[]>("repo_task_refs", { path }),
+  repoTodoMarkers: (path: string) => invoke<{ matches: TodoMarker[]; truncated: boolean }>("repo_todo_markers", { path }),
   repoDocs: (path: string) => invoke<string[]>("repo_docs", { path }),
   repoReadDoc: (path: string, rel: string) => invoke<string>("repo_read_doc", { path, rel }),
   /** Give a linked repository its own display name; an empty name removes it. */
@@ -293,6 +344,17 @@ export const api = {
   /** Saves the tray and notice choices and applies them at once. */
   setBackground: (options: Background) => invoke<Settings>("set_background", { options }),
   notices: () => invoke<Notice[]>("notices"),
+  rulesGet: () => invoke<RulesInfo>("rules_get"),
+  rulesSet: (when: string, then: string, on: boolean) => invoke<RulesInfo>("rules_set", { when, then, on }),
+  exportWorkspace: (dest: string) => invoke<number>("export_workspace", { dest }),
+  importPlan: (archive: string, folder: string) => invoke<ImportPlan>("import_plan", { archive, folder }),
+  importApply: (archive: string, folder: string, replaceNewer: boolean) => invoke<{ folder: string; written: number; backup: string | null }>("import_apply", { archive, folder, replaceNewer }),
+  templateInfo: () => invoke<TemplateInfo>("template_info"),
+  templateCreate: () => invoke<TemplateInfo>("template_create"),
+  setProjectMuted: (project: string, muted: boolean) => invoke<Settings>("set_project_muted", { project, muted }),
+  setQuickEntry: (shortcut: string) => invoke<Settings>("set_quick_entry", { shortcut }),
+  quickEntryHide: () => invoke<void>("quick_entry_hide"),
+  quickEntryAdded: (path: string) => invoke<void>("quick_entry_added", { path }),
   noticeDismiss: (id: number) => invoke<void>("notice_dismiss", { id }),
   /** Brings the main window to the front and opens the section the notice is about. */
   noticeOpen: (id: number) => invoke<void>("notice_open", { id }),

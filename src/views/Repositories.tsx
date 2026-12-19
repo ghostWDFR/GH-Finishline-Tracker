@@ -5,8 +5,8 @@ import { AnimatePresence, motion } from "motion/react";
 import clsx from "clsx";
 import { Code2, FolderOpen, FolderPlus, GitBranch, Pencil, Plus, GitCommitHorizontal, RefreshCw, ShieldCheck, ShieldOff, SquareTerminal, Unlink } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { api, errorText, type Commit, type RecordT, type RepoStatus } from "../lib/api";
-import { daysBetween, normRepo, projectRepos, relDay, repoCustomName, repoLabel, repoNamesWithout, shortDate, title, today } from "../lib/meta";
+import { api, errorText, type Commit, type RecordT, type RepoStatus, type TaskRef, type TodoMarker } from "../lib/api";
+import { daysBetween, list, normRepo, projectRepos, relDay, str, repoCustomName, repoLabel, repoNamesWithout, shortDate, title, today } from "../lib/meta";
 import { refreshRepo, useRemoteCheck, useRepoStatus } from "../lib/repos";
 import { useRecords, useStore } from "../lib/store";
 import { Button, Chip, Empty, IconButton, Label, Modal, PageHeader, Select, Spinner, spring, Switch } from "../components/ui";
@@ -485,6 +485,7 @@ export function RepoCard({ path, projectName, projectId, onRemove, expanded }: {
                   </ol>
                 )}
               </div>
+              <div className="space-y-5">
               <div>
                 <div className="mb-2 text-xs font-medium text-muted">{tr("Uncommitted changes")}</div>
                 {changes === 0 ? (
@@ -500,10 +501,142 @@ export function RepoCard({ path, projectName, projectId, onRemove, expanded }: {
                   </ul>
                 )}
               </div>
+              <ClosedByCommits path={path} />
+              </div>
+              <div className="col-span-2">
+                <TodoMarkers path={path} projectId={owner?.id ?? projectId} />
+              </div>
             </motion.div>
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * Commits that say they close an open task ("closes task-…"). The repository is only read: the
+ * owner closes the task here with one click; nothing is closed without it.
+ */
+function ClosedByCommits({ path }: { path: string }) {
+  const tasks = useRecords("task");
+  const patch = useStore((s) => s.patch);
+  const toast = useStore((s) => s.toast);
+  const edit = useStore((s) => s.edit);
+  const [refs, setRefs] = useState<TaskRef[] | null>(null);
+  // Open tasks change while the card is open: their ids decide what is looked for.
+  const openIds = tasks.filter((t) => !["done", "archived"].includes(str(t, "status"))).map((t) => t.id).join(",");
+  useEffect(() => {
+    let live = true;
+    api.repoTaskRefs(path).then((r) => live && setRefs(r)).catch(() => live && setRefs([]));
+    return () => {
+      live = false;
+    };
+  }, [path, openIds]);
+  const shown = (refs ?? []).filter((r) => tasks.some((t) => t.id === r.task && !["done", "archived"].includes(str(t, "status"))));
+  if (!shown.length) return null;
+  return (
+    <div>
+      <div className="mb-2 text-xs font-medium text-muted">{tr("Commits that close tasks")}</div>
+      <ul className="space-y-1.5">
+        {shown.map((r) => {
+          const t = tasks.find((x) => x.id === r.task)!;
+          return (
+            <li key={r.task} className="flex items-start gap-2 rounded-lg border border-line-soft bg-bg/40 px-2.5 py-1.5">
+              <div className="min-w-0 flex-1">
+                <button className="block truncate text-left text-sm hover:text-accent" onClick={() => edit(t.id)}>
+                  {title(t)}
+                </button>
+                <div className="truncate text-xs text-faint">
+                  <span className="font-mono">{r.short}</span> · {r.subject} · {relDay(r.date)}
+                </div>
+              </div>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={async () => {
+                  if (await patch(t.id, { status: "done" })) toast(tr("Done: {title}", { title: title(t) }), "ok");
+                }}
+              >
+                {tr("Close task")}
+              </Button>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+/** What a marker line says, without the comment sign and the marker word: the title of its task. */
+function markerTitle(text: string): string {
+  const cut = text.replace(/^.*?\b(TODO|FIXME|HACK|XXX|BUG)\b\s*(\([^)]*\))?\s*[:\-–]?\s*/i, "").replace(/\s*(\*\/|-->)\s*$/, "").trim();
+  const base = cut || text.trim();
+  return base.length > 120 ? `${base.slice(0, 117)}…` : base;
+}
+
+/**
+ * TODO / FIXME / HACK markers of the repository, found on request; each becomes a task of the
+ * project in the backlog with one click. A marker whose task already exists says so.
+ */
+function TodoMarkers({ path, projectId }: { path: string; projectId?: string }) {
+  const tasks = useRecords("task");
+  const createRecord = useStore((s) => s.createRecord);
+  const toast = useStore((s) => s.toast);
+  const [found, setFound] = useState<{ matches: TodoMarker[]; truncated: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const find = async () => {
+    setBusy(true);
+    try {
+      setFound(await api.repoTodoMarkers(path));
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+    setBusy(false);
+  };
+  const where = (m: TodoMarker) => `${m.path}:${m.line}`;
+  const existing = (m: TodoMarker) =>
+    tasks.find((t) => (!projectId || t.project === projectId) && (list(t, "refs").includes(where(m)) || title(t).toLowerCase() === markerTitle(m.text).toLowerCase()));
+  const create = async (m: TodoMarker) => {
+    const name = markerTitle(m.text);
+    const body = `\nFound in \`${where(m)}\`:\n\n\`\`\`\n${m.text.trim()}\n\`\`\`\n`;
+    const rec = await createRecord("task", { title: name, project: projectId ?? null, status: "backlog", tags: ["todo"], refs: [where(m)] }, body);
+    if (rec) toast(tr("Created {id}", { id: rec.id }), "ok");
+  };
+  return (
+    <div>
+      <div className="mb-2 flex items-center gap-2">
+        <span className="text-xs font-medium text-muted">{tr("TODO markers")}</span>
+        {found && <span className="text-xs tabular text-faint">{found.matches.length}{found.truncated ? "+" : ""}</span>}
+        <Button size="sm" variant="ghost" className="ml-auto" onClick={find} disabled={busy}>
+          {busy ? <Spinner /> : found ? tr("Search again") : tr("Find TODO markers")}
+        </Button>
+      </div>
+      {found &&
+        (found.matches.length === 0 ? (
+          <p className="text-sm text-faint">{tr("No TODO, FIXME or HACK markers found.")}</p>
+        ) : (
+          <ul className="max-h-72 space-y-1 overflow-y-auto">
+            {found.matches.map((m) => {
+              const has = existing(m);
+              return (
+                <li key={where(m)} className="flex items-center gap-2 rounded-lg px-2 py-1 hover:bg-hover/40">
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm">{markerTitle(m.text)}</div>
+                    <div className="truncate font-mono text-2xs text-faint">{where(m)}</div>
+                  </div>
+                  {has ? (
+                    <span className="shrink-0 text-xs text-faint" data-tip={title(has)}>{tr("Task exists")}</span>
+                  ) : (
+                    <Button size="sm" variant="ghost" icon={<Plus size={13} />} onClick={() => create(m)}>
+                      {tr("Create task")}
+                    </Button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        ))}
     </div>
   );
 }

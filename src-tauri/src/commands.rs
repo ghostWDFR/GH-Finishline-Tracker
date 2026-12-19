@@ -73,12 +73,68 @@ pub fn get_schema() -> Value {
 
 #[tauri::command]
 pub fn create_record(state: S, kind: String, fields: Map<String, Value>, body: Option<String>) -> R<Record> {
-    state.ws().map_err(err)?.create(&kind, fields, body.as_deref().unwrap_or("")).map_err(err)
+    let ws = state.ws().map_err(err)?;
+    let r = ws.create(&kind, fields, body.as_deref().unwrap_or("")).map_err(err)?;
+    // A new project starts with the tasks of the project template, when there is one.
+    if kind == "project" {
+        ws.apply_project_template(&r.id).map_err(err)?;
+    }
+    state.sync_statuses(false);
+    Ok(r)
+}
+
+/// Packs the open workspace into `dest` (.zip). Returns how many files went in.
+#[tauri::command]
+pub async fn export_workspace(state: S<'_>, dest: String) -> R<usize> {
+    let ws = state.ws().map_err(err)?;
+    tauri::async_runtime::spawn_blocking(move || crate::transfer::export(&ws, Path::new(&dest)).map_err(err)).await.map_err(err)?
+}
+
+/// What importing `archive` into `folder` would do; writes nothing.
+#[tauri::command]
+pub async fn import_plan(archive: String, folder: String) -> R<crate::transfer::Plan> {
+    tauri::async_runtime::spawn_blocking(move || crate::transfer::plan(Path::new(&archive), Path::new(&folder)).map_err(err)).await.map_err(err)?
+}
+
+/// Imports the archive as planned, then opens the workspace that was written.
+#[tauri::command]
+pub async fn import_apply(state: S<'_>, archive: String, folder: String, replace_newer: bool) -> R<crate::transfer::Imported> {
+    let f = folder.clone();
+    let done = tauri::async_runtime::spawn_blocking(move || crate::transfer::apply(Path::new(&archive), Path::new(&f), replace_newer).map_err(err)).await.map_err(err)??;
+    state.inner().open_workspace(Path::new(&done.folder)).map_err(err)?;
+    state.emit(EV_CHANGED, json!({"paths": [], "source": "external"}));
+    Ok(done)
+}
+
+/// The project template (`_Templates/Project tasks.md`): where it is, whether it exists and the
+/// tasks a new project gets from it.
+#[tauri::command]
+pub fn template_info(state: S) -> R<Value> {
+    let ws = state.ws().map_err(err)?;
+    let path = ws.root.join(crate::workspace::TEMPLATE_FILE);
+    let tasks: Vec<Value> = ws.template_tasks().into_iter().map(Value::Object).collect();
+    Ok(json!({"file": crate::workspace::TEMPLATE_FILE, "path": fsutil::display(&path), "exists": path.is_file(), "tasks": tasks}))
+}
+
+/// Writes a project template with an example, unless one exists.
+#[tauri::command]
+pub fn template_create(state: S) -> R<Value> {
+    let ws = state.ws().map_err(err)?;
+    let path = ws.root.join(crate::workspace::TEMPLATE_FILE);
+    if !path.is_file() {
+        std::fs::create_dir_all(path.parent().unwrap_or(&ws.root)).map_err(err)?;
+        let text = "# Project tasks\n\nEvery new project starts with these tasks. One list item is one task: its title, then\n`!priority` (critical, high, medium, low, someday) and `#tags` if you like. Other lines are notes.\n\n- Write down what done means for this project !high\n- Set up the repository #setup\n- Plan the first milestone\n";
+        ws.write_file(&path, text.as_bytes()).map_err(err)?;
+    }
+    template_info(state)
 }
 
 #[tauri::command]
 pub fn update_record(state: S, id: String, changes: Map<String, Value>, body: Option<String>, base_hash: Option<String>) -> R<Record> {
-    state.ws().map_err(err)?.update(&id, changes, body.as_deref(), base_hash.as_deref()).map_err(err)
+    let r = state.ws().map_err(err)?.update(&id, changes, body.as_deref(), base_hash.as_deref()).map_err(err)?;
+    // The owner's own change: remembered without a notice.
+    state.sync_statuses(false);
+    Ok(r)
 }
 
 #[tauri::command]
@@ -90,7 +146,9 @@ pub fn move_task(state: S, id: String, project: Option<String>) -> R<Record> {
 /// Move a group's folder to another board column, with the tasks it holds there.
 #[tauri::command]
 pub fn move_group(state: S, id: String, from: String, to: String) -> R<Vec<String>> {
-    state.ws().map_err(err)?.move_group(&id, &from, &to).map_err(err)
+    let moved = state.ws().map_err(err)?.move_group(&id, &from, &to).map_err(err)?;
+    state.sync_statuses(false);
+    Ok(moved)
 }
 
 #[tauri::command]
@@ -149,6 +207,36 @@ pub fn expense_summary(state: S, from: String, to: String) -> R<Value> {
 #[tauri::command]
 pub fn rename_repository(state: S, project: String, path: String, name: Option<String>) -> R<Record> {
     state.ws().map_err(err)?.rename_repository(&project, &path, name.as_deref()).map_err(err)
+}
+
+/// Commits of a repository that say they close an open task ("closes <id>", see `git::closed_ids`):
+/// the newest commit per task. The owner decides whether to close it (read-only).
+#[tauri::command]
+pub async fn repo_task_refs(state: S<'_>, path: String) -> R<Vec<Value>> {
+    let ws = state.ws().map_err(err)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let snap = ws.scan();
+        let open: std::collections::HashSet<&str> = snap.records.iter().filter(|r| r.kind == "task" && !matches!(r.str("status"), Some("done" | "archived"))).map(|r| r.id.as_str()).collect();
+        let mut seen = std::collections::HashSet::new();
+        let mut out = Vec::new();
+        for m in git::commit_messages(Path::new(&path), 200)? {
+            for id in git::closed_ids(&m.text, &open) {
+                if seen.insert(id.to_string()) {
+                    out.push(json!({"task": id, "hash": m.hash, "short": &m.hash[..m.hash.len().min(8)], "date": m.date, "subject": m.subject}));
+                }
+            }
+        }
+        Ok::<_, anyhow::Error>(out)
+    })
+    .await
+    .map_err(err)?
+    .map_err(err)
+}
+
+/// TODO / FIXME / HACK markers of a repository, for the owner to turn into tasks (read-only).
+#[tauri::command]
+pub async fn repo_todo_markers(path: String) -> R<Value> {
+    tauri::async_runtime::spawn_blocking(move || crate::repo::todo_markers(Path::new(&path), 300).map_err(err)).await.map_err(err)?
 }
 
 #[tauri::command]
@@ -329,6 +417,51 @@ pub fn save_preferences(app: AppHandle, state: S, theme: Option<String>, languag
     state.save_settings().map_err(err)
 }
 
+/// The "if - then" rules of the workspace (`Rules.md`): every known rule with whether it is on,
+/// and the entries of the file that name no known rule.
+#[tauri::command]
+pub fn rules_get(state: S) -> R<Value> {
+    let ws = state.ws().map_err(err)?;
+    let (rules, unknown) = crate::rules::read(&ws);
+    Ok(json!({"rules": rules, "unknown": unknown, "file": crate::rules::FILE}))
+}
+
+/// Switches a rule on or off, and runs the rules at once so a rule switched on acts now.
+#[tauri::command]
+pub async fn rules_set(state: S<'_>, when: String, then: String, on: bool) -> R<Value> {
+    let ws = state.ws().map_err(err)?;
+    crate::rules::set(&ws, &when, &then, on).map_err(err)?;
+    let st = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || st.run_rules()).await.map_err(err)?;
+    let (rules, unknown) = crate::rules::read(&ws);
+    Ok(json!({"rules": rules, "unknown": unknown, "file": crate::rules::FILE}))
+}
+
+/// Chooses the hotkey of the quick entry window; an empty one switches it off. A hotkey that
+/// cannot be used is refused and the one before stays.
+#[tauri::command]
+pub fn set_quick_entry(app: AppHandle, state: S, shortcut: String) -> R<crate::settings::Settings> {
+    let before = state.settings.read().quick_entry_shortcut.clone();
+    if let Err(e) = crate::quick::apply(&app, &shortcut) {
+        let _ = crate::quick::apply(&app, &before);
+        return Err(err(e));
+    }
+    state.settings.write().quick_entry_shortcut = shortcut.trim().to_string();
+    state.save_settings().map_err(err)?;
+    Ok(state.settings.read().clone())
+}
+
+#[tauri::command]
+pub fn quick_entry_hide(app: AppHandle) -> R<()> {
+    crate::quick::hide(&app).map_err(err)
+}
+
+/// The quick entry window made a task: the main window reads the workspace again.
+#[tauri::command]
+pub fn quick_entry_added(state: S, path: String) {
+    state.emit(EV_CHANGED, json!({"paths": [path], "source": "ui"}));
+}
+
 /// What the program does while its window is closed or in the background. Only the fields
 /// that are passed change.
 #[derive(Debug, Default, serde::Deserialize)]
@@ -338,6 +471,7 @@ pub struct Background {
     pub notify_payments: Option<bool>,
     pub notify_payment_days: Option<u32>,
     pub notify_reports: Option<bool>,
+    pub notify_review: Option<bool>,
 }
 
 /// Saves the tray and notice choices and applies them at once. Returns the new settings.
@@ -360,6 +494,26 @@ pub fn set_background(app: AppHandle, state: S, options: Background) -> R<crate:
         s.notify_payments = options.notify_payments.unwrap_or(s.notify_payments);
         s.notify_payment_days = options.notify_payment_days.unwrap_or(s.notify_payment_days);
         s.notify_reports = options.notify_reports.unwrap_or(s.notify_reports);
+        s.notify_review = options.notify_review.unwrap_or(s.notify_review);
+    }
+    state.save_settings().map_err(err)?;
+    Ok(state.settings.read().clone())
+}
+
+/// Turns the notices of one project of the open workspace off or on. Other workspaces keep their own.
+#[tauri::command]
+pub fn set_project_muted(state: S, project: String, muted: bool) -> R<crate::settings::Settings> {
+    {
+        let mut s = state.settings.write();
+        let Some(ws) = s.workspace.clone() else { return Err("open a workspace first".into()) };
+        let list = s.muted_projects.entry(ws.clone()).or_default();
+        list.retain(|p| p != &project);
+        if muted {
+            list.push(project);
+        }
+        if list.is_empty() {
+            s.muted_projects.remove(&ws);
+        }
     }
     state.save_settings().map_err(err)?;
     Ok(state.settings.read().clone())

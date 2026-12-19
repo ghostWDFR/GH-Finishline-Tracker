@@ -75,6 +75,47 @@ impl Lang {
         }
     }
 
+    pub fn review_title(self) -> &'static str {
+        self.pick("Ready for review", "Готово к проверке", "Bereit zur Prüfung", "Prêt à vérifier", "Listo para revisar")
+    }
+
+    /// Several tasks moved into Review; `names` is `None` in anonymous mode (only the count).
+    pub fn review_text(self, n: usize, names: Option<&str>) -> String {
+        let one = n == 1;
+        let count = match self {
+            Self::En => format!("{n} {} in Review", if one { "task" } else { "tasks" }),
+            Self::Ru => format!("{n} {} на проверке", ru(n as i64, "задача", "задачи", "задач")),
+            Self::De => format!("{n} {} in Review", if one { "Aufgabe" } else { "Aufgaben" }),
+            Self::Fr => format!("{n} {} en Review", if one { "tâche" } else { "tâches" }),
+            Self::Es => format!("{n} {} en Review", if one { "tarea" } else { "tareas" }),
+        };
+        match names {
+            Some(list) => format!("{count}: {list}"),
+            None => count,
+        }
+    }
+
+    /// Title of the notice of the rule that raised the priority of late tasks (`rules.rs`).
+    pub fn raised_title(self) -> &'static str {
+        self.pick("Priority raised", "Приоритет повышен", "Priorität erhöht", "Priorité relevée", "Prioridad aumentada")
+    }
+
+    /// `names`: the titles of the tasks, or `None` in anonymous mode, where only the count is said.
+    pub fn raised_text(self, n: usize, names: Option<&str>) -> String {
+        let one = n == 1;
+        let count = match self {
+            Self::En => format!("{n} overdue {}", if one { "task" } else { "tasks" }),
+            Self::Ru => format!("{n} {}", ru(n as i64, "просроченная задача", "просроченные задачи", "просроченных задач")),
+            Self::De => format!("{n} überfällige {}", if one { "Aufgabe" } else { "Aufgaben" }),
+            Self::Fr => format!("{n} {}", if one { "tâche en retard" } else { "tâches en retard" }),
+            Self::Es => format!("{n} {}", if one { "tarea vencida" } else { "tareas vencidas" }),
+        };
+        match names {
+            Some(list) => format!("{count}: {list}"),
+            None => count,
+        }
+    }
+
     pub fn overdue_title(self) -> &'static str {
         self.pick("Overdue tasks", "Просроченные задачи", "Überfällige Aufgaben", "Tâches en retard", "Tareas vencidas")
     }

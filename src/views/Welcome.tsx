@@ -1,4 +1,5 @@
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { ImportButton } from "../components/WorkspaceTransfer";
 import { motion } from "motion/react";
 import { FolderOpen, FolderPlus, History } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -97,6 +98,9 @@ export function Welcome() {
             onClick={() => openExisting()}
             disabled={busy}
           />
+        </div>
+        <div className="mt-3 flex justify-center">
+          <ImportButton />
         </div>
         {recents.length > 0 && (
           <div className="mt-7">

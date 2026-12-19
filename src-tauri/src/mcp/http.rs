@@ -34,12 +34,42 @@ struct Server {
     token: Arc<str>,
     /// Session id (`Mcp-Session-Id`, given at `initialize`) → what the client called itself, so
     /// that every later call can be put down to its agent in the log.
-    sessions: Arc<std::sync::Mutex<std::collections::HashMap<String, String>>>,
+    sessions: Arc<std::sync::Mutex<Sessions>>,
 }
 
-/// The most sessions remembered; past it the table starts over (a forgotten session's calls are
-/// then logged under its User-Agent).
+/// The most sessions remembered; past it the one used longest ago is forgotten (its later calls
+/// are then logged under its User-Agent).
 const MAX_SESSIONS: usize = 256;
+
+/// Session id → client name, with the time each was last used (a counter, not a clock). When the
+/// table is full only the session used longest ago goes: clearing the whole table, as before, put
+/// the calls of every agent still at work under its User-Agent at once.
+#[derive(Default)]
+struct Sessions {
+    map: std::collections::HashMap<String, (String, u64)>,
+    tick: u64,
+}
+
+impl Sessions {
+    fn insert(&mut self, id: String, client: String) {
+        if self.map.len() >= MAX_SESSIONS && !self.map.contains_key(&id) {
+            if let Some(oldest) = self.map.iter().min_by_key(|(_, (_, used))| *used).map(|(k, _)| k.clone()) {
+                self.map.remove(&oldest);
+            }
+        }
+        self.tick += 1;
+        self.map.insert(id, (client, self.tick));
+    }
+
+    fn get(&mut self, id: &str) -> Option<String> {
+        self.tick += 1;
+        let tick = self.tick;
+        self.map.get_mut(id).map(|(client, used)| {
+            *used = tick;
+            client.clone()
+        })
+    }
+}
 
 fn new_session_id() -> String {
     let mut bytes = [0u8; 16];
@@ -109,23 +139,20 @@ async fn post_mcp(State(server): State<Server>, headers: HeaderMap, body: Bytes)
     let client = match crate::agent_log::client_of_initialize(&payload) {
         Some(c) => {
             let id = new_session_id();
-            let mut map = server.sessions.lock().unwrap_or_else(|e| e.into_inner());
-            if map.len() >= MAX_SESSIONS {
-                map.clear();
-            }
-            map.insert(id.clone(), c.clone());
+            server.sessions.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone(), c.clone());
             new_session = Some(id);
             Some(c)
         }
         None => headers
             .get("mcp-session-id")
             .and_then(|v| v.to_str().ok())
-            .and_then(|id| server.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(id).cloned())
+            .and_then(|id| server.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(id))
             .or(user_agent),
     };
     let host2 = host.clone();
     // Tool calls do blocking filesystem/git work: keep them off the async workers.
-    let result = tokio::task::spawn_blocking(move || handle_payload(host2.as_ref(), &payload, "http", client.as_deref())).await.ok().flatten();
+    let transport = if headers.get(VIA_HEADER).and_then(|v| v.to_str().ok()) == Some("cli") { "cli-app" } else { "http" };
+    let result = tokio::task::spawn_blocking(move || handle_payload(host2.as_ref(), &payload, transport, client.as_deref())).await.ok().flatten();
     let mut res = match result {
         Some(v) => axum::Json(v).into_response(),
         None => StatusCode::ACCEPTED.into_response(),
@@ -141,9 +168,24 @@ async fn get_mcp() -> Response {
     (StatusCode::METHOD_NOT_ALLOWED, [("allow", "POST")], "").into_response()
 }
 
-async fn health() -> impl IntoResponse {
-    axum::Json(json!({"name": super::SERVER_NAME, "status": "ok", "mcp": "/mcp"}))
+/// Answered without the token: the command line asks it before it sends the token anywhere
+/// (`cli::through_app`). `workspace` is a fingerprint of the open workspace (`workspace_fingerprint`),
+/// not its path, so a program that is not ours learns nothing from it.
+async fn health(State(server): State<Server>) -> impl IntoResponse {
+    let workspace = server.host.context().ok().map(|c| workspace_fingerprint(&c.ws.root));
+    axum::Json(json!({"name": super::SERVER_NAME, "status": "ok", "mcp": "/mcp", "workspace": workspace}))
 }
+
+/// The same workspace folder gives the same text in the app and in the command line.
+pub fn workspace_fingerprint(root: &std::path::Path) -> String {
+    use sha2::{Digest, Sha256};
+    let key = crate::fsutil::display(root).to_lowercase();
+    Sha256::digest(key.as_bytes()).iter().take(16).map(|b| format!("{b:02x}")).collect()
+}
+
+/// Header the command line sends when it runs a command through the program: the call is then
+/// logged with the transport `cli-app`.
+pub const VIA_HEADER: &str = "x-finishline-via";
 
 /// Bind and serve. Fails if the port is taken. `token` is the access token every request must carry;
 /// with an empty one the server refuses everything.
@@ -194,6 +236,26 @@ mod tests {
         assert!(!authorized(&with_auth("Basic secret-1"), "secret-1"));
         assert!(!authorized(&with_auth("secret-1"), "secret-1"));
         assert!(!authorized(&HeaderMap::new(), "secret-1"));
+    }
+
+    #[test]
+    fn a_full_session_table_forgets_only_the_oldest() {
+        let mut t = Sessions::default();
+        for i in 0..MAX_SESSIONS {
+            t.insert(format!("s{i}"), format!("agent-{i}"));
+        }
+        // The first session is still at work: it is used again and so is not the oldest any more.
+        assert_eq!(t.get("s0").as_deref(), Some("agent-0"));
+        for i in MAX_SESSIONS..MAX_SESSIONS + 10 {
+            t.insert(format!("s{i}"), format!("agent-{i}"));
+        }
+        assert_eq!(t.map.len(), MAX_SESSIONS);
+        assert_eq!(t.get("s0").as_deref(), Some("agent-0"));
+        assert!(t.get("s1").is_none() && t.get("s10").is_none());
+        assert_eq!(t.get("s11").as_deref(), Some("agent-11"));
+        for i in MAX_SESSIONS..MAX_SESSIONS + 10 {
+            assert_eq!(t.get(&format!("s{i}")), Some(format!("agent-{i}")));
+        }
     }
 
     #[test]

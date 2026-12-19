@@ -1,16 +1,18 @@
 import clsx from "clsx";
 import { EyeOff } from "lucide-react";
 import { useAnon } from "../lib/anon";
-import { title } from "../lib/meta";
+import { priorityColor, title } from "../lib/meta";
 import { THEMES, findTheme, themeAttrs } from "../lib/themes";
 import { useRecords } from "../lib/store";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { Licenses } from "../components/Licenses";
+import { ExportButton, ImportButton } from "../components/WorkspaceTransfer";
 import { AUTHOR, AUTHOR_URL, REPO_URL } from "../lib/links";
-import { Bell, FolderOpen, GitBranch, Import, Wrench } from "lucide-react";
-import { useEffect, useState } from "react";
-import { api, errorText, type Background, type Commit, type RepoStatus } from "../lib/api";
+import { Archive, Bell, FolderOpen, GitBranch, Import, Keyboard, ListChecks, Palette, Workflow, Wrench } from "lucide-react";
+import { motion } from "motion/react";
+import { useEffect, useState, type ReactNode } from "react";
+import { api, errorText, type Background, type Commit, type RepoStatus, type RulesInfo, type TemplateInfo } from "../lib/api";
 import { relDay } from "../lib/meta";
 import { useStore } from "../lib/store";
 import { Button, Chip, InlineInput, Label, PageHeader, Panel, Select, Spinner } from "../components/ui";
@@ -30,11 +32,28 @@ export function SettingsView() {
   const refreshInfo = useStore((s) => s.refreshInfo);
   const boot = useStore((s) => s.boot);
   const [repairing, setRepairing] = useState(false);
+  const [tab, setTab] = useState<SettingsTab>(lastTab);
+  const pickTab = (t: SettingsTab) => {
+    lastTab = t;
+    setTab(t);
+  };
 
   return (
-    <div className="h-full overflow-y-auto">
+    <div className="flex h-full flex-col">
       <PageHeader title={tr("Settings")} />
-      <div className="grid max-w-[1100px] grid-cols-2 gap-5 px-8 pb-10 max-[1150px]:grid-cols-1">
+      <div className="flex min-h-0 flex-1 gap-6 pl-8">
+        <SettingsTabs value={tab} onChange={pickTab} />
+        {/* Only the panels of the open tab scroll; the menu and the strip below stay in place. */}
+        <div className="@container min-h-0 flex-1 overflow-y-auto pr-8 pb-8">
+          <motion.div
+            key={tab}
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+            className="grid max-w-[1100px] grid-cols-1 items-start gap-5 @4xl:grid-cols-2"
+          >
+        {tab === "workspace" && (<>
+        <Col>
         <Panel title={tr("Workspace")}>
           <div className="space-y-4 px-5 pb-5">
             <div>
@@ -84,7 +103,16 @@ export function SettingsView() {
             {snap && <InvalidRecords />}
           </div>
         </Panel>
+        <GitSync />
+        </Col>
+        <Col>
+        <TransferSettings />
+        <ImportObsidian />
+        </Col>
+        </>)}
 
+        {tab === "appearance" && (<>
+        <Col>
         <Panel title={tr("Appearance & tools")}>
           <div className="space-y-4 px-5 pb-5">
             <div>
@@ -133,45 +161,106 @@ export function SettingsView() {
           </div>
         </Panel>
 
-        <BackgroundSettings />
+        </Col>
+        <Col>
         <SidebarSettings />
         <AnonymousSettings />
-        <GitSync />
-        <ImportObsidian />
-        <About version={info?.version} />
+        </Col>
+        </>)}
+
+        {tab === "notices" && (<>
+        <Col><BackgroundSettings /></Col>
+        <Col><QuickEntrySettings /></Col>
+        </>)}
+
+        {tab === "automation" && (<>
+        <Col><RulesSettings /></Col>
+        <Col><TemplateSettings /></Col>
+        </>)}
+          </motion.div>
+        </div>
       </div>
+      <About version={info?.version} />
     </div>
   );
 }
 
+/**
+ * One column of panels. The two columns of a tab stack their panels independently, so a short
+ * panel does not leave a gap under itself the height of its taller neighbour.
+ */
+function Col({ children }: { children: ReactNode }) {
+  return <div className="flex min-w-0 flex-col gap-5">{children}</div>;
+}
 
+type SettingsTab = "workspace" | "appearance" | "notices" | "automation";
+
+const TABS: { id: SettingsTab; label: () => string; icon: ReactNode }[] = [
+  { id: "workspace", label: () => tr("Workspace"), icon: <FolderOpen size={15} /> },
+  { id: "appearance", label: () => tr("Appearance"), icon: <Palette size={15} /> },
+  { id: "notices", label: () => tr("Notices"), icon: <Bell size={15} /> },
+  { id: "automation", label: () => tr("Automation"), icon: <Workflow size={15} /> },
+];
+
+/** The tab open last; Settings opens on it again while the program runs. */
+let lastTab: SettingsTab = "workspace";
+
+/** The menu of the settings pages, drawn like the main sidebar. */
+function SettingsTabs({ value, onChange }: { value: SettingsTab; onChange: (t: SettingsTab) => void }) {
+  return (
+    <nav className="flex w-48 shrink-0 flex-col gap-px" aria-label={tr("Settings")}>
+      {TABS.map((t) => {
+        const active = t.id === value;
+        return (
+          <button
+            key={t.id}
+            onClick={() => onChange(t.id)}
+            aria-current={active ? "page" : undefined}
+            className={clsx(
+              "relative flex h-8 items-center gap-2.5 rounded-lg px-2.5 text-sm transition-colors",
+              active ? "text-text" : "text-muted hover:bg-hover/60 hover:text-text",
+            )}
+          >
+            {active && <motion.span layoutId="settings-tab" className="absolute inset-0 rounded-lg border border-line bg-raised" transition={{ type: "spring", stiffness: 520, damping: 40 }} />}
+            <span className="relative">{t.icon}</span>
+            <span className="relative flex-1 text-left">{t.label()}</span>
+          </button>
+        );
+      })}
+    </nav>
+  );
+}
+
+/** Who made the program, its links and terms: a strip under every settings tab. */
 function About({ version }: { version?: string }) {
   const [licenses, setLicenses] = useState(false);
+  const link = "text-accent hover:underline";
   return (
-    <Panel title={tr("About")}>
-      <div className="space-y-1.5 px-5 pb-5 text-sm text-muted">
-        <p>GH Finishline Tracker{version ? ` ${version}` : ""}</p>
-        <p>
+    <footer className="shrink-0 space-y-0.5 border-t border-line-soft px-8 py-3 text-xs text-muted">
+      <div className="flex flex-wrap items-baseline gap-x-2">
+        <span className="text-text">GH Finishline Tracker{version ? ` ${version}` : ""}</span>
+        <span className="text-faint">·</span>
+        <span>
           {tr("Made by")}{" "}
-          <button className="text-accent hover:underline" data-tip={AUTHOR_URL} onClick={() => openUrl(AUTHOR_URL).catch(() => undefined)}>
+          <button className={link} data-tip={AUTHOR_URL} onClick={() => openUrl(AUTHOR_URL).catch(() => undefined)}>
             {AUTHOR}
           </button>
-          .
-        </p>
-        <p>
-          {tx("New versions and source code: {link}. Links open in your browser.", { link: <button className="text-accent hover:underline" data-tip={REPO_URL} onClick={() => openUrl(REPO_URL).catch(() => undefined)}>
+        </span>
+        <span className="text-faint">·</span>
+        <span>
+          {tx("New versions and source code: {link}. Links open in your browser.", { link: <button className={link} data-tip={REPO_URL} onClick={() => openUrl(REPO_URL).catch(() => undefined)}>
             {REPO_URL.replace("https://", "")}
           </button> })}
-        </p>
-        <p>
-          {tx("The program is provided as is, without warranty of any kind, as far as the law allows. Keep backups of your workspace. {link} shows the full terms and the licenses of the components the program includes.", { link: <button className="text-accent hover:underline" onClick={() => setLicenses(true)}>
-            {tr("Licenses")}
-          </button> })}
-        </p>
-        <p className="text-xs text-faint">{tx("© 2026 {author}. All rights reserved.", { author: AUTHOR })}</p>
+        </span>
+        <span className="ml-auto text-faint">{tx("© 2026 {author}. All rights reserved.", { author: AUTHOR })}</span>
       </div>
+      <p className="text-faint">
+        {tx("The program is provided as is, without warranty of any kind, as far as the law allows. Keep backups of your workspace. {link} shows the full terms and the licenses of the components the program includes.", { link: <button className={link} onClick={() => setLicenses(true)}>
+          {tr("Licenses")}
+        </button> })}
+      </p>
       <Licenses open={licenses} onClose={() => setLicenses(false)} version={version} />
-    </Panel>
+    </footer>
   );
 }
 
@@ -281,12 +370,255 @@ function BackgroundSettings() {
             </div>
           )}
           {tick(tr("Reports from agents"), tr("When an agent writes a report while this window is not in front."), settings.notify_reports, (on) => save({ notify_reports: on }))}
+          {tick(tr("Tasks ready for review"), tr("When an agent or another program moves a task into Review while this window is not in front."), settings.notify_review, (on) => save({ notify_review: on }))}
         </div>
+        <ProjectNotices />
         <p className="text-xs text-faint">
           {tr("Notices appear only while the program runs, so they work best together with the tray. In anonymous mode they say how many, never what.")}
         </p>
       </div>
     </Panel>
+  );
+}
+
+/** One archive with the whole workspace, out and back in, without opening its folder. */
+function TransferSettings() {
+  const ws = useStore((s) => s.info?.workspace_open);
+  if (!ws) return null;
+  return (
+    <Panel title={<span className="flex items-center gap-2"><Archive size={14} className="text-muted" />{" "}{tr("Export and import")}</span>}>
+      <div className="space-y-3 px-5 pb-5">
+        <p className="text-sm text-muted">{tr("One archive with the whole workspace, to move it to another computer or keep a copy. The program's own settings, the access token and the repositories open to agents are not in it.")}</p>
+        <div className="flex items-center gap-2">
+          <ExportButton />
+          <ImportButton />
+        </div>
+      </div>
+    </Panel>
+  );
+}
+
+/** The tasks every new project starts with: `_Templates/Project tasks.md` in the workspace. */
+function TemplateSettings() {
+  const ws = useStore((s) => s.info?.workspace_open);
+  const toast = useStore((s) => s.toast);
+  const [info, setInfo] = useState<TemplateInfo | null>(null);
+  useEffect(() => {
+    if (ws) api.templateInfo().then(setInfo).catch(() => setInfo(null));
+  }, [ws]);
+  if (!ws || !info) return null;
+  const open = () => api.openInEditor(info.path).catch((e) => toast(errorText(e), "error"));
+  return (
+    <Panel title={<span className="flex items-center gap-2"><ListChecks size={14} className="text-muted" />{" "}{tr("New project tasks")}</span>}>
+      <div className="space-y-3 px-5 pb-5">
+        <p className="text-sm text-muted">{tr("Every new project starts with the tasks of this template, made by you or by an agent. One list item of the file is one task.")}</p>
+        {info.exists ? (
+          info.tasks.length ? (
+            <ul className="space-y-0.5 text-sm">
+              {info.tasks.map((t, i) => (
+                <li key={i} className="flex items-center gap-2">
+                  <span className="size-1.5 shrink-0 rounded-full" style={{ background: priorityColor[t.priority ?? "medium"] }} />
+                  <span className="truncate">{t.title}</span>
+                  {t.tags?.map((g) => (
+                    <span key={g} className="text-xs text-faint">#{g}</span>
+                  ))}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm text-faint">{tr("The template has no tasks yet: new projects start empty.")}</p>
+          )
+        ) : (
+          <p className="text-sm text-faint">{tr("There is no template: new projects start empty.")}</p>
+        )}
+        <div className="flex items-center gap-2">
+          {info.exists ? (
+            <Button size="sm" variant="ghost" onClick={open}>
+              {tr("Edit the template")}
+            </Button>
+          ) : (
+            <Button size="sm" variant="ghost" onClick={async () => setInfo(await api.templateCreate())}>
+              {tr("Create the template")}
+            </Button>
+          )}
+          <Button size="sm" variant="ghost" onClick={() => api.templateInfo().then(setInfo)}>
+            {tr("Refresh")}
+          </Button>
+          <span className="ml-auto font-mono text-2xs text-faint">{info.file}</span>
+        </div>
+      </div>
+    </Panel>
+  );
+}
+
+/** What each known rule does, in the words of the interface; the file keeps the English names. */
+const ruleText: Record<string, () => string> = {
+  close_milestone: () => tr("When every task of a milestone is done, set the milestone to done"),
+  raise_priority: () => tr("When a task is past its due date, raise its priority one step, once, and say so"),
+};
+
+/**
+ * "If - then" rules: changes the program makes by itself. Kept in the workspace (Rules.md), so
+ * they belong to the workspace, not to this computer; all are off until switched on here.
+ */
+function RulesSettings() {
+  const ws = useStore((s) => s.info?.workspace_open);
+  const toast = useStore((s) => s.toast);
+  const reload = useStore((s) => s.reload);
+  const [info, setInfo] = useState<RulesInfo | null>(null);
+  useEffect(() => {
+    if (ws) api.rulesGet().then(setInfo).catch(() => setInfo(null));
+  }, [ws]);
+  if (!ws || !info) return null;
+  return (
+    <Panel title={<span className="flex items-center gap-2"><Workflow size={14} className="text-muted" />{" "}{tr("Rules")}</span>}>
+      <div className="space-y-3 px-5 pb-5">
+        {info.rules.map((r) => (
+          <label key={r.when + r.then} className="flex items-start gap-2.5 rounded-lg px-2 py-1.5 text-sm hover:bg-hover">
+            <input
+              type="checkbox"
+              className="mt-0.5 accent-[var(--accent)]"
+              checked={r.on}
+              onChange={async (e) => {
+                try {
+                  setInfo(await api.rulesSet(r.when, r.then, e.target.checked));
+                  await reload();
+                } catch (err) {
+                  toast(errorText(err), "error");
+                }
+              }}
+            />
+            <span>
+              {ruleText[r.then]?.() ?? r.text}
+              <span className="block font-mono text-2xs text-faint">
+                {r.when} → {r.then}
+              </span>
+            </span>
+          </label>
+        ))}
+        {info.unknown.map((u) => (
+          <p key={u} className="text-xs text-orange">{u}</p>
+        ))}
+        <p className="text-xs text-faint">{tx("Stored in {file} in the workspace. The program checks them every few minutes; every change they make is in the agent log under Rules.", { file: <span className="font-mono">{info.file}</span> })}</p>
+      </div>
+    </Panel>
+  );
+}
+
+/** A hotkey as the core reads it (`Ctrl+Alt+KeyQ`) in the words of a keyboard (`Ctrl+Alt+Q`). */
+const keyLabel = (s: string) => s.split("+").map((k) => k.replace(/^Key(?=[A-Z]$)/, "").replace(/^Digit(?=\d$)/, "")).join(" + ");
+
+/**
+ * Quick entry: a one-line window on top of everything, opened by a global hotkey even while this
+ * window is behind others. Off until the owner switches it on.
+ */
+function QuickEntrySettings() {
+  const info = useStore((s) => s.info);
+  const toast = useStore((s) => s.toast);
+  const [recording, setRecording] = useState(false);
+  const current = info?.settings.quick_entry_shortcut ?? "";
+  const save = async (shortcut: string) => {
+    if (!info) return;
+    try {
+      const next = await api.setQuickEntry(shortcut);
+      useStore.setState({ info: { ...info, settings: next } });
+      if (shortcut) toast(tr("Quick entry: press {keys}", { keys: keyLabel(shortcut) }), "ok");
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  };
+  // While recording, the next key pressed with Ctrl, Alt, Shift or Win becomes the hotkey.
+  useEffect(() => {
+    if (!recording) return;
+    const onKey = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === "Escape") return setRecording(false);
+      if (["Control", "Alt", "Shift", "Meta"].includes(e.key)) return;
+      const mods = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Super"].filter(Boolean);
+      if (!mods.length) return;
+      setRecording(false);
+      void save([...mods, e.code].join("+"));
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [recording]); // eslint-disable-line
+  if (!info) return null;
+  return (
+    <Panel title={<span className="flex items-center gap-2"><Keyboard size={14} className="text-muted" />{" "}{tr("Quick entry")}</span>}>
+      <div className="space-y-3 px-5 pb-5">
+        <label className="flex items-start gap-2.5 rounded-lg px-2 py-1.5 text-sm hover:bg-hover">
+          {/* No hotkey is chosen for the owner: switching it on waits for the keys to press. */}
+          <input
+            type="checkbox"
+            className="mt-0.5 accent-[var(--accent)]"
+            checked={!!current || recording}
+            onChange={(e) => {
+              if (e.target.checked) setRecording(true);
+              else {
+                setRecording(false);
+                if (current) void save("");
+              }
+            }}
+          />
+          <span>
+            {tr("Add a task from anywhere with a hotkey")}
+            <span className="block text-xs text-faint">{tr("A one-line window opens on top of every program, even while this window is behind others.")}</span>
+          </span>
+        </label>
+        {(current || recording) && (
+          <div className="flex items-center gap-2 pl-8 text-sm text-muted">
+            {tr("Hotkey")}
+            <span className="rounded-md border border-line bg-raised px-2 py-0.5 font-mono text-xs text-text">{recording ? tr("Press the keys…") : keyLabel(current)}</span>
+            <Button size="sm" variant="ghost" onClick={() => setRecording((r) => !r)}>
+              {recording ? tr("Cancel") : tr("Change")}
+            </Button>
+          </div>
+        )}
+        {recording && <p className="pl-8 text-xs text-faint">{tr("Press the combination you want, with Ctrl, Alt, Shift or Win. Escape cancels.")}</p>}
+        <p className="text-xs text-faint">
+          {tr("In the line: !high sets the priority, @name the project, #word a tag, and today, tomorrow, a weekday or a date the due date. Enter adds the task to To do.")}
+        </p>
+      </div>
+    </Panel>
+  );
+}
+
+/**
+ * Notices project by project, in this workspace only: a project switched off gives no notice
+ * (due tasks, reviews, reports). Nothing else about it changes; agents work on it as before.
+ */
+function ProjectNotices() {
+  const projects = useRecords("project");
+  const info = useStore((s) => s.info);
+  const toast = useStore((s) => s.toast);
+  const anon = useAnon();
+  if (!info || !projects.length) return null;
+  const muted = new Set(info.settings.muted_projects?.[info.settings.workspace ?? ""] ?? []);
+  const set = async (id: string, on: boolean) => {
+    try {
+      const next = await api.setProjectMuted(id, !on);
+      useStore.setState({ info: { ...info, settings: next } });
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  };
+  return (
+    <div>
+      <Label hint={tr("in this workspace")}>{tr("Notices from projects")}</Label>
+      <ul className="grid grid-cols-2 gap-x-3">
+        {[...projects]
+          .sort((a, b) => title(a).localeCompare(title(b)))
+          .map((p) => (
+            <li key={p.id}>
+              <label className="flex items-center gap-2.5 rounded-lg px-2 py-1 text-sm hover:bg-hover">
+                <input type="checkbox" className="accent-[var(--accent)]" checked={!muted.has(p.id)} onChange={(e) => void set(p.id, e.target.checked)} />
+                <span className={clsx("truncate", muted.has(p.id) && "text-faint", anon.cls(p.id))}>{title(p)}</span>
+              </label>
+            </li>
+          ))}
+      </ul>
+    </div>
   );
 }
 

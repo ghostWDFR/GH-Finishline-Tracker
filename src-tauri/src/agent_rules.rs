@@ -68,7 +68,23 @@ When asked to prioritize:
 7. Quick wins: low/medium complexity can rank above higher progress with high complexity — say so.
 Owner decisions win; record them in the project Log as "Owner decision".
 
-## 5. Reports and logs
+## 5. Tasks and groups
+
+- A task group is a folder on the board for **several related tasks that form one piece of work**
+  (the steps of a feature, a release checklist). Make one only when it carries that meaning:
+  never for a single task, and not just because groups exist. A task outside groups is the
+  normal case. Reuse a fitting group (`list_task_groups`) instead of making a new one.
+- A group is never left empty: when the last open task leaves a group or is archived through
+  the MCP tools, the group is deleted by itself.
+- Several agents may work here at once. Take work with `next_task` (it gives the most important
+  ready task, already claimed for you), or claim a named task with `claim_task`; pass a short
+  `label` (a subagent uses its own). Pass the claim key as `claim` with every `update_task` /
+  `move_task` / `archive_task` of it. A refused claim means the task is taken: leave it. When the
+  work is finished, set the task to `review` (the owner sets `done`) and release it with
+  `release_task`; a claim unused for 30 minutes runs out. With the command line, set
+  `FINISHLINE_AGENT=<agent>/<label>` for every command.
+
+## 6. Reports and logs
 
 - Reports (`create_report`): separate **Confirmed findings** (cite the files you read),
   **Hypotheses** and **Recommendations**.
@@ -79,7 +95,7 @@ Owner decisions win; record them in the project Log as "Owner decision".
   Use `update_project` with `append_log`; never delete Log history.
 - Set `last_reviewed` when you review a project. Write `unknown` instead of guessing.
 
-## 6. Owner rules
+## 7. Owner rules
 
 <!-- Add your personal rules here (they apply to every agent), for example
      where agents may put temporary files. -->

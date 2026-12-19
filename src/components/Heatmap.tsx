@@ -3,6 +3,7 @@ import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import { IconButton } from "./ui";
+import { withNum } from "../lib/meta";
 import { LOCALE, plural, tr, tx, type PluralKey } from "../lib/i18n";
 
 /** What is counted, and the text of a day without it: `{ one: "commit", none: tr("No commits") }`. */
@@ -13,7 +14,7 @@ export type DayCounts = Map<string, number>;
 
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
-const dayLabel = (d: Date) => d.toLocaleDateString(LOCALE, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
+const dayLabel = (d: Date) => withNum(d.toLocaleDateString(LOCALE, { weekday: "short", month: "short", day: "numeric", year: "numeric" }), d);
 
 /** Add `n` to a day in a counts map; ignores values that are not dates. */
 export function bump(m: DayCounts, date: string | undefined | null, n = 1) {

@@ -1,7 +1,7 @@
 import { motion } from "motion/react";
-import { Archive, Ban, CalendarDays, Palette as PaletteIcon, Shapes, ExternalLink, FileCode2, FolderKanban, Gauge, Hash, Tag, Trash2, X, AlertTriangle } from "lucide-react";
+import { Archive, Ban, Bot, Flag, Hourglass, Repeat2, CalendarDays, Palette as PaletteIcon, Shapes, ExternalLink, FileCode2, FolderKanban, Gauge, Hash, Tag, Trash2, X, AlertTriangle } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, errorText } from "../lib/api";
+import { api, errorText, type RecordT } from "../lib/api";
 import {
   priorityColor,
   priorityLabel,
@@ -17,6 +17,8 @@ import {
   isOverdue, TASK_COLORS, taskColor, taskColorLabel, TASK_ICONS, taskIconLabel } from "../lib/meta";
 import { useRecord, useRecords, useStore } from "../lib/store";
 import { anonCls, useAnon } from "../lib/anon";
+import { useReleaseClaim } from "./Claim";
+import { claimOf, repeatLabel, TASK_REPEATS } from "../lib/meta";
 import { isLetter } from "../lib/keys";
 import clsx from "clsx";
 import { Markdown } from "./Markdown";
@@ -34,6 +36,84 @@ export function TaskPanel() {
     <Drawer open={!!editing && !!rec && rec.type === "task"} onClose={() => edit(null)}>
       {rec && <TaskPanelBody key={rec.id} id={rec.id} />}
     </Drawer>
+  );
+}
+
+/**
+ * The tasks this one waits for (`depends_on`): open ones first, each opens on a click and can be
+ * taken out; a task to wait for is added from the open tasks. Under them, the open tasks that wait
+ * for this one. A task with an open dependency is dimmed on the board and not given to agents.
+ */
+function Dependencies({ t }: { t: RecordT }) {
+  const all = useRecords("task");
+  const patch = useStore((s) => s.patch);
+  const edit = useStore((s) => s.edit);
+  const anon = useAnon();
+  const ids = list(t, "depends_on");
+  const byId = useMemo(() => new Map(all.map((x) => [x.id, x])), [all]);
+  const waitsForMe = useMemo(() => all.filter((x) => x.id !== t.id && !["done", "archived"].includes(str(x, "status")) && list(x, "depends_on").includes(t.id)), [all, t.id]);
+  const candidates = useMemo(
+    () =>
+      all
+        .filter((x) => x.id !== t.id && !ids.includes(x.id) && !["done", "archived"].includes(str(x, "status")))
+        .sort((a, b) => Number(b.project === t.project) - Number(a.project === t.project) || title(a).localeCompare(title(b)))
+        .map((x) => ({ value: x.id, label: anon.hidden(x.project) ? tr("Hidden task") : title(x) })),
+    [all, t.id, t.project, ids.join(","), anon],
+  );
+  const set = (next: string[]) => patch(t.id, { depends_on: next.length ? next : null });
+  const chip = (x: RecordT | undefined, id: string, removable: boolean) => {
+    const status = str(x, "status") || "todo";
+    const closed = ["done", "archived"].includes(status);
+    return (
+      <span key={id} className={clsx("inline-flex max-w-full items-center gap-1.5 rounded-lg border border-line-soft bg-raised py-0.5 pl-2 pr-1 text-xs", anonCls(anon.hidden(x?.project)))}>
+        <span className="size-1.5 shrink-0 rounded-full" style={{ background: statusColor[status] }} />
+        <button className={clsx("min-w-0 truncate text-left hover:text-accent", closed && "text-muted line-through")} onClick={() => x && edit(x.id)} data-tip={x ? statusLabel[status] : tr("No task with this id")}>
+          {x ? title(x) : id}
+        </button>
+        {removable && (
+          <button aria-label={tr("Remove this dependency")} data-tip={tr("Remove this dependency")} onClick={() => set(ids.filter((d) => d !== id))} className="grid size-4 place-items-center rounded text-faint hover:bg-hover hover:text-text">
+            <X size={11} />
+          </button>
+        )}
+      </span>
+    );
+  };
+  return (
+    <div className="space-y-1.5">
+      <div className="flex flex-wrap items-center gap-1.5">
+        {ids.map((d) => chip(byId.get(d), d, true))}
+        {candidates.length > 0 && (
+          <Select
+            value=""
+            onChange={(v) => v && set([...ids, v])}
+            options={candidates}
+            trigger={<span className="inline-flex h-6 items-center rounded-lg border border-dashed border-line px-2 text-xs text-muted hover:text-text">{tr("Add a task to wait for")}</span>}
+          />
+        )}
+      </div>
+      {waitsForMe.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 text-xs text-faint">
+          {tr("Waiting for this task:")}
+          {waitsForMe.map((x) => chip(x, x.id, false))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** An agent works on the task: who and until when, and a button that frees it. */
+function ClaimNotice({ t }: { t: RecordT }) {
+  const release = useReleaseClaim();
+  const claim = claimOf(t);
+  if (!claim) return null;
+  return (
+    <div data-rec={t.id} className="mt-3 flex items-center gap-2.5 rounded-xl border border-[color-mix(in_oklab,var(--accent)_35%,transparent)] bg-[color-mix(in_oklab,var(--accent)_8%,transparent)] px-3 py-2 text-sm">
+      <Bot size={15} className="shrink-0 text-accent" />
+      <span className="min-w-0 flex-1 text-muted">{tr("{agent} works on this task until {time}. Your edits are not blocked.", { agent: claim.by, time: claim.until })}</span>
+      <Button size="sm" variant="ghost" onClick={() => void release(t)} data-tip={tr("Release the task: other agents can take it")}>
+        {tr("Release")}
+      </Button>
+    </div>
   );
 }
 
@@ -88,6 +168,10 @@ function TaskPanelBody({ id }: { id: string }) {
     () => [{ value: "", label: tr("No group") }, ...[...groups].sort((a, b) => title(a).localeCompare(title(b))).map((g) => ({ value: g.id, label: anon.hidden(g.project) ? tr("Hidden group") : title(g) }))],
     [groups, anon, LOCALE],
   );
+  // Milestones of the task's project; the task's own stays listed even when it is closed.
+  const allMilestones = useRecords("milestone");
+  const milestones = useMemo(() => allMilestones.filter((m) => m.project === rec.project && (!["done", "dropped"].includes(str(m, "status")) || m.id === str(rec, "milestone"))), [allMilestones, rec]);
+  const milestoneOptions = useMemo(() => [{ value: "", label: tr("No milestone") }, ...milestones.map((m) => ({ value: m.id, label: title(m) }))], [milestones, LOCALE]);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const removeTask = async () => {
     setConfirmDelete(false);
@@ -124,6 +208,7 @@ function TaskPanelBody({ id }: { id: string }) {
       <div className={clsx("flex-1 overflow-y-auto px-6 pb-8", anonCls(hide))}>
         <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.05 }}>
           <TitleEditor value={title(rec)} onCommit={(v) => v.trim() && patch(id, { title: v.trim() })} />
+          <ClaimNotice t={rec} />
 
           <div className="mt-3 grid grid-cols-[120px_minmax(0,1fr)] items-center gap-x-3 gap-y-2.5 text-sm">
             <span className="flex items-center gap-2 text-muted">
@@ -233,7 +318,7 @@ function TaskPanelBody({ id }: { id: string }) {
               <CalendarDays size={14} />{" "}{tr("Due")}
             </span>
             <div className="flex items-center gap-2">
-              <DatePicker className="!w-44" clearable value={due.slice(0, 10)} onChange={(v) => patch(id, { due: v || null })} />
+              <DatePicker className="!w-64" clearable value={due.slice(0, 10)} onChange={(v) => patch(id, { due: v || null })} />
               {due && <span className={isOverdue(rec) ? "text-p1 text-xs" : "text-xs text-muted"}>{relDay(due)}</span>}
               {!due && (
                 <Button size="sm" variant="ghost" onClick={() => patch(id, { due: today() })}>
@@ -256,6 +341,27 @@ function TaskPanelBody({ id }: { id: string }) {
               <FileCode2 size={14} />{" "}{tr("Estimate")}
             </span>
             <InlineInput value={str(rec, "estimate")} placeholder={tr("2h, 3d")} className="!w-44" onCommit={(v) => patch(id, { estimate: v || null })} />
+            <span className="flex items-center gap-2 text-muted">
+              <Repeat2 size={14} />{" "}{tr("Repeat")}
+            </span>
+            <Select
+              value={TASK_REPEATS.includes(str(rec, "repeat") as (typeof TASK_REPEATS)[number]) ? str(rec, "repeat") : ""}
+              options={[{ value: "", label: tr("Does not repeat") }, ...TASK_REPEATS.map((r) => ({ value: r, label: repeatLabel[r] }))]}
+              className="!w-56"
+              onChange={(v) => patch(id, { repeat: v || null })}
+            />
+            {milestoneOptions.length > 1 && (
+              <>
+                <span className="flex items-center gap-2 text-muted">
+                  <Flag size={14} />{" "}{tr("Milestone")}
+                </span>
+                <Select value={milestones.some((m) => m.id === str(rec, "milestone")) ? str(rec, "milestone") : ""} options={milestoneOptions} className="!w-56" onChange={(v) => patch(id, { milestone: v || null })} />
+              </>
+            )}
+            <span className="flex items-center gap-2 self-start pt-1 text-muted">
+              <Hourglass size={14} />{" "}{tr("Depends on")}
+            </span>
+            <Dependencies t={rec} />
           </div>
 
           {rec.issues.length > 0 && (

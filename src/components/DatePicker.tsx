@@ -5,6 +5,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { spring, useOutside } from "./ui";
+import { withNum } from "../lib/meta";
 import { LOCALE, capital, tr } from "../lib/i18n";
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -19,7 +20,7 @@ function label(value: string, mode: "day" | "month"): string {
   if (!y || !m) return "";
   return mode === "month"
     ? capital(new Date(y, m - 1, 1).toLocaleDateString(LOCALE, { month: "long", year: "numeric" }))
-    : new Date(y, m - 1, d || 1).toLocaleDateString(LOCALE, { month: "short", day: "numeric", year: "numeric" });
+    : withNum(new Date(y, m - 1, d || 1).toLocaleDateString(LOCALE, { month: "short", day: "numeric", year: "numeric" }), new Date(y, m - 1, d || 1));
 }
 
 /**

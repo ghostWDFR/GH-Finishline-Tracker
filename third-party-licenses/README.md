@@ -9,7 +9,7 @@ The full license texts are in [rust-crates.txt](rust-crates.txt) and
 The list covers the Windows and the Linux build together, so some components are used by
 only one of them. It is generated from the lock files; do not edit it by hand.
 
-## Rust crates (328)
+## Rust crates (338)
 
 | Component | Version | License |
 |---|---|---|
@@ -107,6 +107,7 @@ only one of them. It is generated from the lock files; do not edit it by hand.
 | [gdkx11](https://github.com/gtk-rs/gtk3-rs) | 0.19.0 | MIT |
 | [gdkx11-sys](https://github.com/gtk-rs/gtk3-rs) | 0.19.0 | MIT |
 | [generic-array](https://github.com/fizyk20/generic-array) | 0.14.7 | MIT |
+| [gethostname](https://codeberg.org/swsnr/gethostname.rs) | 1.1.0 | Apache-2.0 |
 | [getrandom](https://github.com/rust-random/getrandom) | 0.2.17 | MIT OR Apache-2.0 |
 | [getrandom](https://github.com/rust-random/getrandom) | 0.3.4 | MIT OR Apache-2.0 |
 | [getrandom](https://github.com/rust-random/getrandom) | 0.4.3 | MIT OR Apache-2.0 |
@@ -115,6 +116,7 @@ only one of them. It is generated from the lock files; do not edit it by hand.
 | [glib](https://github.com/gtk-rs/gtk-rs-core) | 0.22.11 | MIT |
 | [glib-sys](https://github.com/gtk-rs/gtk-rs-core) | 0.22.11 | MIT |
 | [glob](https://github.com/rust-lang/glob) | 0.3.4 | MIT OR Apache-2.0 |
+| [global-hotkey](https://github.com/tauri-apps/global-hotkey) | 0.8.0 | Apache-2.0 OR MIT |
 | [globset](https://github.com/BurntSushi/ripgrep/tree/master/crates/globset) | 0.4.22 | Unlicense OR MIT |
 | [gobject-sys](https://github.com/gtk-rs/gtk-rs-core) | 0.22.9 | MIT |
 | [gtk](https://github.com/gtk-rs/gtk3-rs) | 0.19.0 | MIT |
@@ -163,6 +165,7 @@ only one of them. It is generated from the lock files; do not edit it by hand.
 | [jiff-tzdb-platform](https://github.com/BurntSushi/jiff) | 1.0.0 | Unlicense OR MIT |
 | [json-patch](https://github.com/idubrov/json-patch) | 5.0.0 | MIT/Apache-2.0 |
 | [jsonptr](https://github.com/chanced/jsonptr) | 0.8.2 | MIT OR Apache-2.0 |
+| [keyboard-types](https://github.com/pyfisch/keyboard-types) | 0.7.0 | MIT OR Apache-2.0 |
 | [keyboard-types](https://github.com/rust-windowing/keyboard-types) | 0.8.3 | MIT OR Apache-2.0 |
 | [libappindicator](https://crates.io/crates/libappindicator) | 0.10.0 | Apache-2.0 OR MIT |
 | [libappindicator-sys](https://crates.io/crates/libappindicator-sys) | 0.10.0 | Apache-2.0 OR MIT |
@@ -262,6 +265,7 @@ only one of them. It is generated from the lock files; do not edit it by hand.
 | [tauri](https://github.com/tauri-apps/tauri) | 2.13.0 | Apache-2.0 OR MIT |
 | [tauri-plugin-dialog](https://github.com/tauri-apps/plugins-workspace) | 2.9.0 | Apache-2.0 OR MIT |
 | [tauri-plugin-fs](https://github.com/tauri-apps/plugins-workspace) | 2.8.0 | Apache-2.0 OR MIT |
+| [tauri-plugin-global-shortcut](https://github.com/tauri-apps/plugins-workspace) | 2.4.1 | Apache-2.0 OR MIT |
 | [tauri-plugin-opener](https://github.com/tauri-apps/plugins-workspace) | 2.7.3 | Apache-2.0 OR MIT |
 | [tauri-runtime](https://github.com/tauri-apps/tauri) | 2.13.0 | Apache-2.0 OR MIT |
 | [tauri-runtime-wry](https://github.com/tauri-apps/tauri) | 2.13.0 | Apache-2.0 OR MIT |
@@ -310,6 +314,7 @@ only one of them. It is generated from the lock files; do not edit it by hand.
 | [winapi-util](https://github.com/BurntSushi/winapi-util) | 0.1.11 | Unlicense OR MIT |
 | [window-vibrancy](https://github.com/tauri-apps/tauri-plugin-vibrancy) | 0.8.1 | Apache-2.0 OR MIT |
 | [windows](https://github.com/microsoft/windows-rs) | 0.62.2 | MIT OR Apache-2.0 |
+| [windows_x86_64_msvc](https://github.com/microsoft/windows-rs) | 0.52.6 | MIT OR Apache-2.0 |
 | [windows-collections](https://github.com/microsoft/windows-rs) | 0.3.2 | MIT OR Apache-2.0 |
 | [windows-core](https://github.com/microsoft/windows-rs) | 0.62.2 | MIT OR Apache-2.0 |
 | [windows-future](https://github.com/microsoft/windows-rs) | 0.3.2 | MIT OR Apache-2.0 |
@@ -318,8 +323,10 @@ only one of them. It is generated from the lock files; do not edit it by hand.
 | [windows-numerics](https://github.com/microsoft/windows-rs) | 0.3.1 | MIT OR Apache-2.0 |
 | [windows-result](https://github.com/microsoft/windows-rs) | 0.4.1 | MIT OR Apache-2.0 |
 | [windows-strings](https://github.com/microsoft/windows-rs) | 0.5.1 | MIT OR Apache-2.0 |
+| [windows-sys](https://github.com/microsoft/windows-rs) | 0.59.0 | MIT OR Apache-2.0 |
 | [windows-sys](https://github.com/microsoft/windows-rs) | 0.61.2 | MIT OR Apache-2.0 |
 | [windows-sys](https://github.com/microsoft/windows-rs) | 0.101.0 | MIT OR Apache-2.0 |
+| [windows-targets](https://github.com/microsoft/windows-rs) | 0.52.6 | MIT OR Apache-2.0 |
 | [windows-threading](https://github.com/microsoft/windows-rs) | 0.2.1 | MIT OR Apache-2.0 |
 | [windows-version](https://github.com/microsoft/windows-rs) | 0.1.7 | MIT OR Apache-2.0 |
 | [winnow](https://github.com/winnow-rs/winnow) | 1.0.5 | MIT |
@@ -327,6 +334,9 @@ only one of them. It is generated from the lock files; do not edit it by hand.
 | [wry](https://github.com/tauri-apps/wry) | 0.58.2 | Apache-2.0 OR MIT |
 | [x11](https://github.com/AltF02/x11-rs) | 2.21.0 | MIT |
 | [x11-dl](https://github.com/AltF02/x11-rs) | 2.21.0 | MIT |
+| [x11rb](https://github.com/psychon/x11rb) | 0.13.2 | MIT OR Apache-2.0 |
+| [x11rb-protocol](https://github.com/psychon/x11rb) | 0.13.2 | MIT OR Apache-2.0 |
+| [xkeysym](https://github.com/notgull/xkeysym) | 0.2.1 | MIT OR Apache-2.0 OR Zlib |
 | [yoke](https://github.com/unicode-org/icu4x) | 0.8.4 | Unicode-3.0 |
 | [zbus](https://github.com/z-galaxy/zbus/) | 5.19.0 | MIT |
 | [zbus_names](https://github.com/z-galaxy/zbus/) | 4.3.5 | MIT |

@@ -4,7 +4,7 @@ import { AlertCircle, Eye, PenLine, ScrollText } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, errorText, type LogDay, type LogEntry } from "../lib/api";
 import { anonCls, useAnon } from "../lib/anon";
-import { today } from "../lib/meta";
+import { today, withNum } from "../lib/meta";
 import { useStore } from "../lib/store";
 import { Button, Chip, Drawer, Panel, Segmented, Select, Spinner } from "./ui";
 import { LOCALE, lazy, plural, tr, tx } from "../lib/i18n";
@@ -17,10 +17,10 @@ function dayLabel(date: string) {
   if (date === t) return tr("Today");
   if (date === yesterday) return tr("Yesterday");
   const d = new Date(`${date}T00:00:00`);
-  return d.toLocaleDateString(LOCALE, { weekday: "short", month: "short", day: "numeric", year: date.slice(0, 4) === t.slice(0, 4) ? undefined : "numeric" });
+  return withNum(d.toLocaleDateString(LOCALE, { weekday: "short", month: "short", day: "numeric", year: date.slice(0, 4) === t.slice(0, 4) ? undefined : "numeric" }), date);
 }
 
-const transportLabel: Record<string, string> = lazy({ http: "HTTP", stdio: "STDIO", cli: "Command line" });
+const transportLabel: Record<string, string> = lazy({ http: "HTTP", stdio: "STDIO", cli: "Command line", "cli-app": "Command line, through the program", rules: "Rules" });
 
 /** The days of the workspace's agent log; refreshed when an agent calls a tool. */
 function useLogDays() {
@@ -92,6 +92,8 @@ function LogDrawer({ date, days, onDate, onClose, onLoaded }: { date: string | n
   const [entries, setEntries] = useState<LogEntry[] | null>(null);
   const [error, setError] = useState("");
   const [agent, setAgent] = useState("all");
+  // One piece of work: the label of a claim, or its key when it has none.
+  const [work, setWork] = useState("all");
   const [show, setShow] = useState<Show>("all");
   const latest = useStore((s) => s.activity[0]?.time);
   const anon = useAnon();
@@ -110,13 +112,14 @@ function LogDrawer({ date, days, onDate, onClose, onLoaded }: { date: string | n
   useEffect(() => {
     if (date) onLoaded();
   }, [date, onLoaded]);
-  useEffect(() => setAgent("all"), [date]);
+  useEffect(() => (setAgent("all"), setWork("all")), [date]);
 
   const agents = useMemo(() => [...new Set((entries ?? []).map((e) => e.agent))], [entries]);
+  const works = useMemo(() => [...new Set((entries ?? []).map(workOf).filter((w): w is string => !!w))], [entries]);
   // Newest first, like Live activity.
   const shown = useMemo(
-    () => (entries ?? []).filter((e) => (agent === "all" || e.agent === agent) && (show === "all" || (e.write && e.ok))).reverse(),
-    [entries, agent, show],
+    () => (entries ?? []).filter((e) => (agent === "all" || e.agent === agent) && (work === "all" || workOf(e) === work) && (show === "all" || (e.write && e.ok))).reverse(),
+    [entries, agent, work, show],
   );
 
   return (
@@ -139,6 +142,14 @@ function LogDrawer({ date, days, onDate, onClose, onLoaded }: { date: string | n
           className="!h-8 !w-40"
           options={[{ value: "all", label: tr("All agents") }, ...agents.map((a) => ({ value: a, label: a }))]}
         />
+        {works.length > 0 && (
+          <Select
+            value={work}
+            onChange={setWork}
+            className="!h-8 !w-40"
+            options={[{ value: "all", label: tr("All claims") }, ...works.map((w) => ({ value: w, label: w }))]}
+          />
+        )}
         <Segmented
           value={show}
           onChange={setShow}
@@ -180,8 +191,20 @@ function LogDrawer({ date, days, onDate, onClose, onLoaded }: { date: string | n
   );
 }
 
+/** The piece of work a call belongs to: the label of its claim, or the key of a claim without one. */
+const workOf = (e: LogEntry) => e.label || e.claim || "";
+
+/**
+ * The full name a command was run under (`FINISHLINE_AGENT`, e.g. `claude/backend-1`), when it
+ * says more than the short agent name. The names MCP clients give themselves stay in the tooltip.
+ */
+const fullName = (e: LogEntry) =>
+  e.transport.startsWith("cli") && e.client && e.client.toLowerCase() !== e.agent.toLowerCase() && !GUESSED_CLIENTS.includes(e.client) ? e.client : "";
+/** What the command line writes when it recognised the agent by its environment, not by a name it was given. */
+const GUESSED_CLIENTS = ["claude-code", "codex"];
+
 function LogLine({ e }: { e: LogEntry }) {
-  const args = Object.entries(e.args ?? {});
+  const args = Object.entries(e.args ?? {}).filter(([k]) => k !== "claim");
   return (
     <div className="flex items-start gap-2.5">
       <span className="mt-0.5 shrink-0">
@@ -191,6 +214,12 @@ function LogLine({ e }: { e: LogEntry }) {
         <div className="flex items-center gap-2">
           <span className={clsx("font-mono text-xs", e.ok ? "text-text" : "text-p1")}>{e.tool}</span>
           <Chip>{e.agent}</Chip>
+          {fullName(e) && <span className="font-mono text-2xs text-muted">{fullName(e)}</span>}
+          {workOf(e) && (
+            <span className="rounded bg-raised px-1.5 py-px font-mono text-2xs text-muted" data-tip={e.claim ? tr("Claim key: {key}", { key: e.claim }) : undefined}>
+              {workOf(e)}
+            </span>
+          )}
           <span className="text-2xs text-faint" data-tip={e.client ? tr("Client: {client}", { client: e.client }) : undefined}>
             {transportLabel[e.transport] ?? e.transport}
           </span>

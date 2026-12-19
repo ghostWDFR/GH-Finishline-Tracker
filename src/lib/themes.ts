@@ -37,8 +37,22 @@ export function themeAttrs(theme: Theme): { "data-theme": string; "data-mode": T
   return { "data-theme": theme.id, "data-mode": theme.mode };
 }
 
+let unfreeze = 0;
+
+/**
+ * Switches the page to a preset. Colour transitions are held off for the switch: otherwise every
+ * element with `transition-colors` animates to the new colours at once and the whole window is
+ * repainted frame by frame, which stalls weaker machines.
+ */
 export function applyTheme(id?: string | null): void {
   const theme = findTheme(id);
-  document.documentElement.dataset.theme = theme.id;
-  document.documentElement.dataset.mode = theme.mode;
+  const root = document.documentElement;
+  if (root.dataset.theme === theme.id && root.dataset.mode === theme.mode) return;
+  root.classList.add("theme-switch");
+  root.dataset.theme = theme.id;
+  root.dataset.mode = theme.mode;
+  // Apply the new colours while transitions are off, then let them work again.
+  void getComputedStyle(root).color;
+  cancelAnimationFrame(unfreeze);
+  unfreeze = requestAnimationFrame(() => (unfreeze = requestAnimationFrame(() => root.classList.remove("theme-switch"))));
 }

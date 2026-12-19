@@ -102,7 +102,11 @@ pub fn handle(host: &dyn Host, msg: &Value, transport: &str, client: Option<&str
             let name = params.get("name").and_then(Value::as_str).unwrap_or("").to_string();
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
             let write = tools::is_write(&name);
-            let ctx = host.context();
+            // The claims an agent takes carry its name (`claim_task`).
+            let ctx = host.context().map(|mut c| {
+                c.agent = Some(crate::agent_log::agent_name(client));
+                c
+            });
             let outcome = match &ctx {
                 Ok(ctx) => tools::call(ctx, &name, &args),
                 Err(e) => Err(anyhow::anyhow!("{e}")),
@@ -114,6 +118,7 @@ pub fn handle(host: &dyn Host, msg: &Value, transport: &str, client: Option<&str
             let agent = crate::agent_log::agent_name(client);
             // The day's log in the workspace: who called what, and what it changed.
             if let Ok(ctx) = &ctx {
+                let (claim, label) = crate::agent_log::claim_of(&ctx.ws, &name, &args, structured.as_ref());
                 let entry = crate::agent_log::Entry {
                     time: crate::fsutil::now_iso(),
                     agent: agent.clone(),
@@ -128,6 +133,8 @@ pub fn handle(host: &dyn Host, msg: &Value, transport: &str, client: Option<&str
                         _ => Vec::new(),
                     },
                     error: (!ok).then(|| text.trim_start_matches("Error: ").chars().take(500).collect()),
+                    claim,
+                    label,
                 };
                 if let Err(e) = crate::agent_log::append(&ctx.ws.root, &entry) {
                     eprintln!("[finishline-mcp] the agent log could not be written: {e}");

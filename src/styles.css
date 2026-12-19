@@ -360,12 +360,12 @@ button {
   user-select: none;
 }
 
-/* Title bar drag region */
-.drag {
-  -webkit-app-region: drag;
-}
-.no-drag {
-  -webkit-app-region: no-drag;
+/* While the theme changes, colours switch at once instead of animating (see `applyTheme`) */
+.theme-switch,
+.theme-switch *,
+.theme-switch *::before,
+.theme-switch *::after {
+  transition: none !important;
 }
 
 /* Checkered finish strip */

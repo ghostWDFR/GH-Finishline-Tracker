@@ -64,6 +64,16 @@ pub struct Workspace {
     recent_writes: Mutex<HashMap<PathBuf, Instant>>,
 }
 
+/// The lock file of the workspace (see `Workspace::write_guard`). Its name starts with the prefix
+/// of the program's temporary files, so the scan, the file watcher and `.gitignore` skip it.
+pub const LOCK_FILE: &str = ".~fl-write.lock";
+
+/// Dropped at the end of the change: the file is closed (which unlocks it), then the mutex is released.
+struct WriteGuard<'a> {
+    _file: std::fs::File,
+    _process: parking_lot::MutexGuard<'a, ()>,
+}
+
 pub const DIRS: &[&str] = &["Projects", "Tasks/Global", "Subscriptions", "Income", "Expenses", "Notes", "Reports", "Archive"];
 
 impl Workspace {
@@ -73,6 +83,25 @@ impl Workspace {
             bail!("not a folder: {}", root.display());
         }
         Ok(Self { root, write_lock: Mutex::new(()), recent_writes: Mutex::new(HashMap::new()) })
+    }
+
+    /// Held for the whole read → change → write of one change. The mutex keeps the threads of
+    /// this process in line; the lock file keeps other processes out (the app, `--cli` calls and
+    /// `--mcp-stdio` servers of several agents at once). Without it two processes could give two
+    /// new records the same id, or one could write over a change the other made a moment before.
+    /// The system releases the file lock when its process ends, so a killed process blocks nothing.
+    fn write_guard(&self) -> Result<WriteGuard<'_>> {
+        let process = self.write_lock.lock();
+        let path = self.root.join(LOCK_FILE);
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .with_context(|| format!("cannot open the write lock {}", path.display()))?;
+        file.lock().with_context(|| format!("cannot take the write lock {}", path.display()))?;
+        Ok(WriteGuard { _file: file, _process: process })
     }
 
     /// Is this folder already a workspace (has workspace.md)?
@@ -123,6 +152,12 @@ impl Workspace {
         map.contains_key(&key)
     }
 
+    /// Writes a file of the workspace that is not a record (`Rules.md`), under the write lock.
+    pub fn write_file(&self, path: &Path, bytes: &[u8]) -> Result<()> {
+        let _g = self.write_guard()?;
+        self.write_raw(path, bytes)
+    }
+
     fn write_raw(&self, path: &Path, bytes: &[u8]) -> Result<()> {
         self.recent_writes.lock().insert(fsutil::strip_verbatim(path), Instant::now());
         atomic_write(path, bytes)
@@ -145,7 +180,7 @@ impl Workspace {
             if e.depth() == 0 {
                 return true;
             }
-            !(name.starts_with('.') || name == "node_modules" || name == "_Templates")
+            !(name.starts_with('.') || name == "node_modules" || name == "_Templates" || name == crate::transfer::BACKUPS)
         });
         for entry in walker.flatten() {
             if !entry.file_type().is_file() {
@@ -156,7 +191,7 @@ impl Workspace {
             if !name.to_lowercase().ends_with(".md") || name.starts_with(fsutil::TMP_PREFIX) {
                 continue;
             }
-            if entry.depth() == 1 && matches!(name.as_ref(), "workspace.md" | "AGENTS.md" | "CLAUDE.md" | "README.md") {
+            if entry.depth() == 1 && matches!(name.as_ref(), "workspace.md" | "AGENTS.md" | "CLAUDE.md" | "README.md" | crate::rules::FILE) {
                 continue;
             }
             // Deleted records are kept on disk for recovery only; they are no longer records.
@@ -280,7 +315,7 @@ impl Workspace {
         if !schema::RECORD_TYPES.contains(&kind) {
             bail!("unknown record type `{kind}`");
         }
-        let _g = self.write_lock.lock();
+        let _g = self.write_guard()?;
         let snap = self.scan();
         let today = fsutil::today();
         for (k, v) in &fields {
@@ -314,6 +349,8 @@ impl Workspace {
         let ids: HashSet<&str> = snap.records.iter().map(|r| r.id.as_str()).collect();
         if kind == "task" {
             check_group(&snap, fields.get("group"))?;
+            check_depends(&snap, None, fields.get("depends_on"))?;
+            check_milestone(&snap, fields.get("milestone"))?;
         }
 
         let (dir, stem, id) = match kind {
@@ -470,11 +507,21 @@ impl Workspace {
     /// Update a record's frontmatter (`null` removes a key) and optionally its body.
     /// `base_hash` must match the file on disk, otherwise the edit is refused as a conflict.
     pub fn update(&self, id: &str, changes: Map<String, Value>, body: Option<&str>, base_hash: Option<&str>) -> Result<Record> {
-        let _g = self.write_lock.lock();
+        self.update_checked(id, changes, body, base_hash, |_, _| Ok(()))
+    }
+
+    /// Like `update`, but `check` first sees the record as it is on disk, under the write lock, and
+    /// may refuse the change or add to it. Used by the claims of agents (`claim_check`): the check
+    /// and the write are one step, so no other process can take the task in between.
+    pub fn update_checked(&self, id: &str, mut changes: Map<String, Value>, body: Option<&str>, base_hash: Option<&str>, check: impl FnOnce(&Record, &mut Map<String, Value>) -> Result<()>) -> Result<Record> {
+        let _g = self.write_guard()?;
         let snap = self.scan();
         let rec = snap.records.iter().find(|r| r.id == id).ok_or_else(|| anyhow!("no record with id `{id}`"))?.clone();
+        check(&rec, &mut changes)?;
         if rec.kind == "task" {
             check_group(&snap, changes.get("group"))?;
+            check_depends(&snap, Some(id), changes.get("depends_on"))?;
+            check_milestone(&snap, changes.get("milestone"))?;
         }
         let path = self.abs(&rec.path)?;
         let current = std::fs::read(&path)?;
@@ -505,24 +552,105 @@ impl Workspace {
                 } else if !matches!(new.as_str(), "done" | "archived") && has_date {
                     changes.insert("completed".into(), Value::Null);
                 }
+                // A finished task is no one's work any more: its claim goes.
+                if matches!(new.as_str(), "done" | "archived") {
+                    for k in CLAIM_FIELDS {
+                        if rec.fm.contains_key(*k) {
+                            changes.insert((*k).into(), Value::Null);
+                        }
+                    }
+                }
             }
         }
         if rec.kind == "subscription" && !changes.is_empty() {
             subscription_rules(&rec, &mut changes)?;
         }
+        // A recurring task closed now: its next copy is made once the lock is let go (below).
+        let closed_now = rec.kind == "task" && changes.get("status").and_then(Value::as_str) == Some("done") && rec.str("status") != Some("done") && !rec.fm.contains_key("repeated_as");
         let text = String::from_utf8_lossy(&current);
         let new = fm::patch(&text, &changes, body)?;
         if new.as_bytes() != current.as_slice() {
             self.write_raw(&path, new.as_bytes())?;
         }
-        self.read_record(&path).map(|mut r| {
+        let updated = self.read_record(&path).map(|mut r| {
             r.project = rec.project.clone();
             r
-        })
+        })?;
+        drop(_g);
+        if closed_now && updated.str("repeat").is_some() {
+            self.repeat_next(&updated)?;
+            return self.find(&updated.id);
+        }
+        Ok(updated)
+    }
+
+    /// The next copy of a recurring task that was just closed: the same title, project,
+    /// priority, tags, icon, colour, group, estimate, description and `repeat`, in To do, due one
+    /// period after the closed one's due date (or today), moved on until it is after today. The
+    /// closed task gets `repeated_as`, so closing it again after a reopen makes no second copy.
+    fn repeat_next(&self, done: &Record) -> Result<Record> {
+        let today = chrono::Local::now().date_naive();
+        let every = done.str("repeat").unwrap_or("weekly");
+        let step = |d: chrono::NaiveDate| -> chrono::NaiveDate {
+            match every {
+                "daily" => d + chrono::Days::new(1),
+                "monthly" => d.checked_add_months(chrono::Months::new(1)).unwrap_or(d + chrono::Days::new(30)),
+                "yearly" => d.checked_add_months(chrono::Months::new(12)).unwrap_or(d + chrono::Days::new(365)),
+                _ => d + chrono::Days::new(7),
+            }
+        };
+        let base = done.str("due").and_then(|d| chrono::NaiveDate::parse_from_str(d.get(..10).unwrap_or(d), "%Y-%m-%d").ok()).unwrap_or(today);
+        let mut next = step(base);
+        while next <= today {
+            next = step(next);
+        }
+        let mut f = Map::new();
+        for k in ["title", "priority", "tags", "icon", "color", "estimate", "repeat"] {
+            if let Some(v) = done.fm.get(k) {
+                f.insert(k.into(), v.clone());
+            }
+        }
+        if let Some(p) = &done.project {
+            f.insert("project".into(), json!(p));
+        }
+        let snap = self.scan();
+        if let Some(g) = done.str("group").filter(|g| snap.records.iter().any(|r| r.kind == "group" && r.id == *g)) {
+            f.insert("group".into(), json!(g));
+        }
+        f.insert("status".into(), json!("todo"));
+        f.insert("due".into(), json!(next.format("%Y-%m-%d").to_string()));
+        let copy = self.create("task", f, &done.body)?;
+        let mut mark = Map::new();
+        mark.insert("repeated_as".into(), json!(copy.id));
+        self.update(&done.id, mark, None, None)?;
+        Ok(copy)
+    }
+
+    /// Tasks of the project template (`TEMPLATE_FILE`) for a new project; nothing when the file
+    /// does not exist. Each list item of the file is a task: `- Write the README !high #docs`.
+    pub fn template_tasks(&self) -> Vec<Map<String, Value>> {
+        let Ok(text) = std::fs::read_to_string(self.root.join(TEMPLATE_FILE)) else { return Vec::new() };
+        let body = fm::split(&text).body.to_string();
+        body.lines().filter_map(template_line).collect()
+    }
+
+    /// Makes the tasks of the project template for a project that was just created.
+    pub fn apply_project_template(&self, project: &str) -> Result<Vec<Record>> {
+        let mut out = Vec::new();
+        for mut f in self.template_tasks() {
+            f.insert("project".into(), json!(project));
+            out.push(self.create("task", f, "")?);
+        }
+        Ok(out)
     }
 
     /// Move a task to another project (or to global tasks with `None`). The id stays the same.
     pub fn move_task(&self, id: &str, project: Option<&str>) -> Result<Record> {
+        self.move_task_checked(id, project, |_, _| Ok(()))
+    }
+
+    /// `move_task` with a check of the record under the write lock (see `update_checked`).
+    pub fn move_task_checked(&self, id: &str, project: Option<&str>, check: impl FnOnce(&Record, &mut Map<String, Value>) -> Result<()>) -> Result<Record> {
         let rec = self.find(id)?;
         if rec.kind != "task" {
             bail!("`{id}` is not a task");
@@ -541,8 +669,8 @@ impl Workspace {
         };
         let mut ch = Map::new();
         ch.insert("project".into(), project.map(|p| json!(p)).unwrap_or(Value::Null));
-        let updated = self.update(id, ch, None, None)?;
-        let _g = self.write_lock.lock();
+        let updated = self.update_checked(id, ch, None, None, check)?;
+        let _g = self.write_guard()?;
         let from = self.abs(&updated.path)?;
         let stem = from.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "task".into());
         std::fs::create_dir_all(&target_dir)?;
@@ -595,6 +723,139 @@ impl Workspace {
         Ok(moving)
     }
 
+    /// Claim a task for one agent's work (`claim_task`). Without `key` the task must be free (never
+    /// claimed, or its claim ran out) and gets a new key; with the key of its running claim the
+    /// claim is extended. Refused while another claim runs, and for a task that is done or archived.
+    pub fn claim_task(&self, id: &str, agent: &str, label: Option<&str>, key: Option<&str>) -> Result<Claim> {
+        let _g = self.write_guard()?;
+        let rec = self.find(id)?;
+        self.claim_locked(&rec, agent, label, key, Map::new())
+    }
+
+    /// The claim itself; the caller holds the write lock. `extra` is written in the same step.
+    fn claim_locked(&self, rec: &Record, agent: &str, label: Option<&str>, key: Option<&str>, extra: Map<String, Value>) -> Result<Claim> {
+        let id = rec.id.as_str();
+        let label = label.map(str::trim).filter(|l| !l.is_empty()).map(|l| l.chars().take(40).collect::<String>());
+        let by = match &label {
+            Some(l) => format!("{agent} ({l})"),
+            None => agent.to_string(),
+        };
+        let by = by.as_str();
+        if rec.kind != "task" {
+            bail!("`{id}` is not a task; only tasks can be claimed");
+        }
+        if matches!(rec.str("status"), Some("done" | "archived")) {
+            bail!("task `{id}` is {}: there is nothing left to claim", rec.str("status").unwrap_or_default());
+        }
+        let now = fsutil::now_iso();
+        let running = active_claim(rec, &now);
+        let key = match (running, key) {
+            (Some(c), Some(k)) if c.key == k => c.key.to_string(),
+            (Some(c), _) => bail!("{}", c.refusal(id)),
+            (None, _) => new_claim_key(),
+        };
+        let until = claim_until();
+        let mut ch = extra;
+        if running.is_none() {
+            ch.insert("claimed_by".into(), json!(by));
+            ch.insert("claimed_at".into(), json!(now));
+            ch.insert("claim".into(), json!(key));
+            ch.insert("claim_label".into(), label.as_ref().map(|l| json!(l)).unwrap_or(Value::Null));
+        }
+        ch.insert("claim_until".into(), json!(until));
+        let path = self.abs(&rec.path)?;
+        let text = std::fs::read_to_string(&path)?;
+        self.write_raw(&path, fm::patch(&text, &ch, None)?.as_bytes())?;
+        let by = if running.is_some() { rec.str("claimed_by").unwrap_or(by).to_string() } else { by.to_string() };
+        Ok(Claim { key, by, until })
+    }
+
+    /// The agents' queue (`next_task`): the task most worth doing that is free, takes it for the
+    /// agent and sets it in progress, all in one step under the write lock, so agents asking at
+    /// the same time never get the same task. Ready means: in To do, no running claim, and every
+    /// task in its `depends_on` done or archived. Order: priority, due date (none last), the order
+    /// on the board, then the oldest. `None` when nothing is ready.
+    pub fn next_task(&self, agent: &str, label: Option<&str>, project: Option<&str>, tag: Option<&str>) -> Result<Option<(Record, Claim)>> {
+        let _g = self.write_guard()?;
+        let snap = self.scan();
+        let now = fsutil::now_iso();
+        let tasks: HashMap<&str, &Record> = snap.records.iter().filter(|r| r.kind == "task").map(|r| (r.id.as_str(), r)).collect();
+        let finished = |id: &str| tasks.get(id).map(|t| matches!(t.str("status"), Some("done" | "archived"))).unwrap_or(true);
+        // Tasks of a project that is paused or finished are not offered (as on the dashboard).
+        let parked: HashSet<&str> = snap.records.iter().filter(|r| r.kind == "project" && matches!(r.str("status"), Some("paused" | "done" | "abandoned" | "archived"))).map(|r| r.id.as_str()).collect();
+        let rank = |r: &Record| schema::TASK_PRIORITIES.iter().position(|p| Some(*p) == r.str("priority")).unwrap_or(2);
+        let mut ready: Vec<&Record> = tasks
+            .values()
+            .copied()
+            .filter(|r| r.str("status").unwrap_or("todo") == "todo")
+            .filter(|r| active_claim(r, &now).is_none())
+            .filter(|r| r.project.as_deref().map(|p| !parked.contains(p)).unwrap_or(true))
+            .filter(|r| r.fm.get("depends_on").and_then(Value::as_array).map(|d| d.iter().filter_map(Value::as_str).all(|id| finished(id))).unwrap_or(true))
+            .filter(|r| match project {
+                Some("global") => r.project.is_none(),
+                Some(p) => r.project.as_deref() == Some(p),
+                None => true,
+            })
+            .filter(|r| tag.map(|t| r.fm.get("tags").and_then(Value::as_array).map(|v| v.iter().any(|x| x.as_str() == Some(t))).unwrap_or(false)).unwrap_or(true))
+            .collect();
+        let order = |r: &Record| r.fm.get("order").and_then(Value::as_f64).unwrap_or(f64::MAX);
+        ready.sort_by(|a, b| {
+            rank(a)
+                .cmp(&rank(b))
+                .then_with(|| a.str("due").unwrap_or("9999").cmp(b.str("due").unwrap_or("9999")))
+                .then_with(|| order(a).partial_cmp(&order(b)).unwrap_or(std::cmp::Ordering::Equal))
+                .then_with(|| a.str("created").unwrap_or("").cmp(b.str("created").unwrap_or("")))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        let Some(pick) = ready.first().map(|r| (*r).clone()) else { return Ok(None) };
+        let mut extra = Map::new();
+        extra.insert("status".into(), json!("in_progress"));
+        extra.insert("updated".into(), json!(fsutil::today()));
+        let claim = self.claim_locked(&pick, agent, label, None, extra)?;
+        let rec = self.read_record(&self.abs(&pick.path)?).map(|mut r| {
+            r.project = pick.project.clone();
+            r
+        })?;
+        Ok(Some((rec, claim)))
+    }
+
+    /// Let a claim go (`release_task`). Needs the key while the claim runs; a claim that ran out
+    /// can be cleared by anyone. Returns false when the task was not claimed.
+    pub fn release_task(&self, id: &str, key: Option<&str>) -> Result<bool> {
+        let _g = self.write_guard()?;
+        let rec = self.find(id)?;
+        if rec.kind != "task" {
+            bail!("`{id}` is not a task");
+        }
+        if let Some(c) = active_claim(&rec, &fsutil::now_iso()) {
+            if key != Some(c.key) {
+                bail!("{}", c.refusal(id));
+            }
+        }
+        if !CLAIM_FIELDS.iter().any(|k| rec.fm.contains_key(*k)) {
+            return Ok(false);
+        }
+        let ch: Map<String, Value> = CLAIM_FIELDS.iter().map(|k| ((*k).to_string(), Value::Null)).collect();
+        let path = self.abs(&rec.path)?;
+        let text = std::fs::read_to_string(&path)?;
+        self.write_raw(&path, fm::patch(&text, &ch, None)?.as_bytes())?;
+        Ok(true)
+    }
+
+    /// Deletes a group that has no open task left (archived tasks do not count: the board shows
+    /// such a group as an empty folder). Returns where its file went, or `None` when the group
+    /// still holds a task or no longer exists.
+    pub fn delete_group_if_empty(&self, id: &str) -> Result<Option<String>> {
+        let snap = self.scan();
+        if !snap.records.iter().any(|r| r.kind == "group" && r.id == id) {
+            return Ok(None);
+        }
+        if snap.records.iter().any(|r| r.kind == "task" && r.str("group") == Some(id) && r.str("status") != Some("archived")) {
+            return Ok(None);
+        }
+        self.delete(id).map(Some)
+    }
+
     /// Recoverable delete: the file is moved to `Archive/Deleted/` and keeps its content.
     pub fn delete(&self, id: &str) -> Result<String> {
         let rec = self.find(id)?;
@@ -610,7 +871,7 @@ impl Workspace {
                 self.update(&task, ch, None, None)?;
             }
         }
-        let _g = self.write_lock.lock();
+        let _g = self.write_guard()?;
         let from = self.abs(&rec.path)?;
         let dir = self.root.join("Archive").join("Deleted");
         std::fs::create_dir_all(&dir)?;
@@ -626,7 +887,7 @@ impl Workspace {
         let snap = self.scan();
         let mut ids: HashSet<String> = snap.records.iter().map(|r| r.id.clone()).collect();
         let mut changed = Vec::new();
-        let _g = self.write_lock.lock();
+        let _g = self.write_guard()?;
         for r in &snap.records {
             if !r.id.starts_with("path:") || !r.issues.iter().all(|i| !i.contains("invalid YAML")) {
                 continue;
@@ -653,9 +914,23 @@ impl Workspace {
         Ok(changed)
     }
 
+    /// The permanent id of the workspace (`workspace_id` in `workspace.md`), written the first time
+    /// it is missing (workspaces made before it existed). Export and import tell "the same
+    /// workspace" from "another one" by it; the name is not enough.
+    pub fn ensure_id(&self) -> Result<String> {
+        if let Some(id) = self.config().get("workspace_id").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+            return Ok(id.to_string());
+        }
+        let id = new_workspace_id();
+        let mut ch = Map::new();
+        ch.insert("workspace_id".into(), json!(id));
+        self.update_config(ch)?;
+        Ok(id)
+    }
+
     /// Write `workspace.md` config keys (e.g. exchange rates).
     pub fn update_config(&self, changes: Map<String, Value>) -> Result<()> {
-        let _g = self.write_lock.lock();
+        let _g = self.write_guard()?;
         let p = self.root.join("workspace.md");
         let text = std::fs::read_to_string(&p).unwrap_or_else(|_| workspace_md("Workspace"));
         let mut changes = changes;
@@ -843,6 +1118,114 @@ impl Workspace {
         };
         Ok((rec, stored))
     }
+}
+
+/// How long a claim lasts after it is taken or last used.
+pub const CLAIM_MINUTES: i64 = 30;
+/// The fields of a claim in a task's frontmatter.
+pub const CLAIM_FIELDS: &[&str] = &["claimed_by", "claim_label", "claimed_at", "claim_until", "claim"];
+
+/// A claim that was taken or extended.
+#[derive(Debug, Clone, Serialize)]
+pub struct Claim {
+    pub key: String,
+    pub by: String,
+    pub until: String,
+}
+
+/// A claim that still runs, as it stands in the task's file.
+#[derive(Debug, Clone, Copy)]
+pub struct ActiveClaim<'a> {
+    pub key: &'a str,
+    pub by: &'a str,
+    pub until: &'a str,
+}
+
+impl ActiveClaim<'_> {
+    /// What an agent without the key is told.
+    pub fn refusal(&self, id: &str) -> String {
+        format!("task `{id}` is claimed by {} until {}. Take another task, or pass the claim key if this is your work.", self.by, self.until.replace('T', " "))
+    }
+}
+
+/// The claim of a task that still runs at `now` (local time, `YYYY-MM-DDTHH:MM:SS`): one with a
+/// key and an end later than now. A claim that ran out is free, so a crashed agent blocks nothing.
+pub fn active_claim<'a>(rec: &'a Record, now: &str) -> Option<ActiveClaim<'a>> {
+    let key = rec.str("claim").filter(|k| !k.is_empty())?;
+    let until = rec.str("claim_until")?;
+    (until > now).then(|| ActiveClaim { key, by: rec.str("claimed_by").unwrap_or("an agent"), until })
+}
+
+/// The end of a claim taken or used now.
+pub fn claim_until() -> String {
+    (chrono::Local::now() + chrono::Duration::minutes(CLAIM_MINUTES)).format("%Y-%m-%dT%H:%M:%S").to_string()
+}
+
+fn new_claim_key() -> String {
+    let mut bytes = [0u8; 4];
+    if getrandom::fill(&mut bytes).is_err() {
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0);
+        bytes = t.to_le_bytes();
+    }
+    format!("c-{}", bytes.iter().map(|b| format!("{b:02x}")).collect::<String>())
+}
+
+/// A task's `milestone` names a milestone that exists (`null` takes it out).
+fn check_milestone(snap: &Snapshot, m: Option<&Value>) -> Result<()> {
+    let Some(id) = m.and_then(Value::as_str) else { return Ok(()) };
+    if snap.records.iter().any(|r| r.kind == "milestone" && r.id == id) {
+        return Ok(());
+    }
+    bail!("no milestone with id `{id}`")
+}
+
+/// The file of the tasks every new project starts with (in the workspace, not a record).
+pub const TEMPLATE_FILE: &str = "_Templates/Project tasks.md";
+
+/// One list item of the project template as task fields: the title, `!priority` (any start of
+/// one: `!h`) and `#tags`. Lines that are not list items are notes and make no task.
+fn template_line(line: &str) -> Option<Map<String, Value>> {
+    let t = line.trim_start();
+    let rest = t.strip_prefix("- ").or_else(|| t.strip_prefix("* "))?;
+    let rest = rest.trim_start_matches("[ ] ").trim_start_matches("[x] ").trim_start_matches("[X] ");
+    let mut f = Map::new();
+    let mut words = Vec::new();
+    let mut tags = Vec::new();
+    for w in rest.split_whitespace() {
+        if let Some(p) = w.strip_prefix('!').and_then(|x| (!x.is_empty()).then(|| schema::TASK_PRIORITIES.iter().find(|p| p.starts_with(&x.to_lowercase()))).flatten()) {
+            f.insert("priority".into(), json!(p));
+        } else if let Some(tag) = w.strip_prefix('#').filter(|x| !x.is_empty()) {
+            tags.push(json!(tag));
+        } else {
+            words.push(w);
+        }
+    }
+    let title = words.join(" ");
+    if title.is_empty() {
+        return None;
+    }
+    f.insert("title".into(), json!(title));
+    if !tags.is_empty() {
+        f.insert("tags".into(), Value::Array(tags));
+    }
+    Some(f)
+}
+
+/// `depends_on` lists tasks that exist, and not the task itself. Only checked when it is written.
+fn check_depends(snap: &Snapshot, own: Option<&str>, deps: Option<&Value>) -> Result<()> {
+    let Some(list) = deps.and_then(Value::as_array) else {
+        return Ok(());
+    };
+    for d in list {
+        let Some(id) = d.as_str() else { bail!("`depends_on` must be a list of task ids") };
+        if Some(id) == own {
+            bail!("a task cannot depend on itself");
+        }
+        if !snap.records.iter().any(|r| r.kind == "task" && r.id == id) {
+            bail!("`depends_on` names `{id}`, but there is no task with that id");
+        }
+    }
+    Ok(())
 }
 
 /// A task's `group` must name a group that exists (`null` takes the task out of its group).
@@ -1068,10 +1451,20 @@ pub fn finish_score(f: &Map<String, Value>) -> f64 {
     (s * 100.0).round() / 100.0
 }
 
+/// A random id for a workspace: 16 hex digits.
+fn new_workspace_id() -> String {
+    let mut b = [0u8; 8];
+    if getrandom::fill(&mut b).is_err() {
+        b = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0).to_le_bytes();
+    }
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
 fn workspace_md(name: &str) -> String {
     format!(
-        "---\nid: workspace\ntype: workspace\nname: {}\nschema_version: {}\nbase_currency: USD\nexchange_rates: {{}}\nwip_limits:\n  P1: 1\n  P2: 2\ncreated: {}\n---\n\n# {}\n\nThis folder is a GH Finishline Tracker workspace. Every record is a Markdown file with YAML frontmatter.\nYou can edit any file in a text editor; the app picks up changes automatically.\n\nAgent rules: see `AGENTS.md`.\n",
+        "---\nid: workspace\ntype: workspace\nname: {}\nworkspace_id: {}\nschema_version: {}\nbase_currency: USD\nexchange_rates: {{}}\nwip_limits:\n  P1: 1\n  P2: 2\ncreated: {}\n---\n\n# {}\n\nThis folder is a GH Finishline Tracker workspace. Every record is a Markdown file with YAML frontmatter.\nYou can edit any file in a text editor; the app picks up changes automatically.\n\nAgent rules: see `AGENTS.md`.\n",
         serde_json::to_string(name).unwrap_or_default(),
+        new_workspace_id(),
         schema::SCHEMA_VERSION,
         fsutil::today(),
         name
@@ -1457,6 +1850,177 @@ mod tests {
         let t = snap.records.iter().find(|r| r.kind == "task").unwrap();
         assert_eq!(t.project.as_deref(), Some("x"));
         assert!(t.body.contains("keep"));
+    }
+
+    /// Separate `Workspace` values on one folder share no mutex, like separate processes: only the
+    /// lock file keeps their writes apart.
+    #[test]
+    fn writers_in_parallel_lose_nothing() {
+        let (d, _w) = ws();
+        let root = d.path().to_path_buf();
+        let ids: Vec<String> = std::thread::scope(|sc| {
+            let hands: Vec<_> = (0..6)
+                .map(|_| {
+                    let root = root.clone();
+                    sc.spawn(move || {
+                        let w = Workspace::open(&root).unwrap();
+                        (0..5).map(|_| w.create("task", obj(json!({"title": "Same title"})), "").unwrap().id).collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            hands.into_iter().flat_map(|h| h.join().unwrap()).collect()
+        });
+        let unique: HashSet<&String> = ids.iter().collect();
+        assert_eq!((ids.len(), unique.len()), (30, 30), "duplicate ids: {ids:?}");
+
+        let target = ids[0].clone();
+        std::thread::scope(|sc| {
+            for i in 0..6 {
+                let (root, target) = (root.clone(), target.clone());
+                sc.spawn(move || {
+                    let w = Workspace::open(&root).unwrap();
+                    for j in 0..3 {
+                        w.update(&target, obj(json!({format!("note_{i}_{j}"): "kept"})), None, None).unwrap();
+                    }
+                });
+            }
+        });
+        let w = Workspace::open(&root).unwrap();
+        let snap = w.scan();
+        let rec = snap.records.iter().find(|r| r.id == target).unwrap();
+        for i in 0..6 {
+            for j in 0..3 {
+                assert_eq!(rec.str(&format!("note_{i}_{j}")), Some("kept"), "lost change note_{i}_{j}");
+            }
+        }
+        // The lock file is there, but it is not a record and not a problem of the workspace.
+        assert!(root.join(LOCK_FILE).is_file());
+        assert_eq!(snap.records.iter().filter(|r| r.kind == "task").count(), 30);
+        assert!(snap.issues.is_empty(), "{:?}", snap.issues);
+    }
+
+    /// Two agents in two processes claim one task at once: exactly one gets it.
+    #[test]
+    fn a_race_of_claims_has_one_winner() {
+        let (d, w) = ws();
+        let id = w.create("task", obj(json!({"title": "Contested"})), "").unwrap().id;
+        let root = d.path().to_path_buf();
+        let results: Vec<bool> = std::thread::scope(|sc| {
+            let hands: Vec<_> = (0..6)
+                .map(|i| {
+                    let (root, id) = (root.clone(), id.clone());
+                    sc.spawn(move || Workspace::open(&root).unwrap().claim_task(&id, &format!("agent-{i}"), None, None).is_ok())
+                })
+                .collect();
+            hands.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        assert_eq!(results.iter().filter(|ok| **ok).count(), 1, "{results:?}");
+    }
+
+    #[test]
+    fn claims_run_out_and_end_with_the_task() {
+        let (_d, w) = ws();
+        let id = w.create("task", obj(json!({"title": "Work"})), "").unwrap().id;
+        let c = w.claim_task(&id, "Claude", None, None).unwrap();
+        assert!(c.key.starts_with("c-"));
+        let err = w.claim_task(&id, "Codex", None, None).unwrap_err().to_string();
+        assert!(err.contains("claimed by Claude"), "{err}");
+        // The same key extends the claim and keeps it.
+        assert_eq!(w.claim_task(&id, "Claude", None, Some(&c.key)).unwrap().key, c.key);
+        assert!(w.release_task(&id, Some("c-wrong")).is_err());
+        // A claim that ran out is free for anyone.
+        w.update(&id, obj(json!({"claim_until": "2000-01-01T00:00:00"})), None, None).unwrap();
+        let next = w.claim_task(&id, "Codex", None, None).unwrap();
+        assert_ne!(next.key, c.key);
+        assert_eq!(next.by, "Codex");
+        // Done: the claim goes by itself, and a done task cannot be claimed.
+        w.update(&id, obj(json!({"status": "done"})), None, None).unwrap();
+        let rec = w.find(&id).unwrap();
+        assert!(CLAIM_FIELDS.iter().all(|k| !rec.fm.contains_key(*k)), "{:?}", rec.fm);
+        assert!(w.claim_task(&id, "Claude", None, None).is_err());
+        assert!(!w.release_task(&id, None).unwrap());
+    }
+
+    #[test]
+    fn the_queue_gives_ready_tasks_in_order() {
+        let (_d, w) = ws();
+        let t = |title: &str, extra: Value| {
+            let mut f = obj(json!({"title": title}));
+            f.extend(obj(extra));
+            w.create("task", f, "").unwrap().id
+        };
+        let low = t("Low", json!({"priority": "low"}));
+        let first = t("High, due soon", json!({"priority": "high", "due": "2026-01-01"}));
+        let later = t("High, due later", json!({"priority": "high", "due": "2026-02-01"}));
+        let waits = t("Critical but waiting", json!({"priority": "critical", "depends_on": [low]}));
+        let _backlog = t("Backlog", json!({"priority": "critical", "status": "backlog"}));
+        let taken = t("Critical, taken", json!({"priority": "critical"}));
+        w.claim_task(&taken, "Other", None, None).unwrap();
+
+        let (rec, c) = w.next_task("Claude", Some("a"), None, None).unwrap().unwrap();
+        assert_eq!(rec.id, first);
+        assert_eq!((rec.str("status"), rec.str("claimed_by")), (Some("in_progress"), Some("Claude (a)")));
+        assert_eq!(rec.str("claim"), Some(c.key.as_str()));
+        assert_eq!(w.next_task("Claude", None, None, None).unwrap().unwrap().0.id, later);
+        assert_eq!(w.next_task("Claude", None, None, None).unwrap().unwrap().0.id, low);
+        // Its dependency is in progress now, not done: the waiting task is still not given.
+        assert!(w.next_task("Claude", None, None, None).unwrap().is_none());
+        w.update(&low, obj(json!({"status": "done"})), None, None).unwrap();
+        assert_eq!(w.next_task("Claude", None, None, None).unwrap().unwrap().0.id, waits);
+    }
+
+    #[test]
+    fn agents_asking_at_once_get_different_tasks() {
+        let (d, w) = ws();
+        for i in 0..4 {
+            w.create("task", obj(json!({"title": format!("Job {i}")})), "").unwrap();
+        }
+        let root = d.path().to_path_buf();
+        let got: Vec<Option<String>> = std::thread::scope(|sc| {
+            let hands: Vec<_> = (0..6)
+                .map(|i| {
+                    let root = root.clone();
+                    sc.spawn(move || Workspace::open(&root).unwrap().next_task(&format!("agent-{i}"), None, None, None).unwrap().map(|(r, _)| r.id))
+                })
+                .collect();
+            hands.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        let given: Vec<&String> = got.iter().flatten().collect();
+        let unique: HashSet<&&String> = given.iter().collect();
+        assert_eq!((given.len(), unique.len()), (4, 4), "{got:?}");
+    }
+
+    #[test]
+    fn a_closed_recurring_task_comes_back_once() {
+        let (_d, w) = ws();
+        let id = w.create("task", obj(json!({"title": "Weekly review", "repeat": "weekly", "due": "2020-01-06", "priority": "high", "tags": ["review"]})), "Look at the board.\n").unwrap().id;
+        assert!(w.update(&id, obj(json!({"repeat": "hourly"})), None, None).is_err());
+        let closed = w.update(&id, obj(json!({"status": "done"})), None, None).unwrap();
+        let next_id = closed.str("repeated_as").unwrap().to_string();
+        let next = w.find(&next_id).unwrap();
+        assert_eq!((next.str("title"), next.str("status"), next.str("priority"), next.str("repeat")), (Some("Weekly review"), Some("todo"), Some("high"), Some("weekly")));
+        assert!(next.body.contains("Look at the board."));
+        // The next due date is a Monday after today, a whole number of weeks after the first.
+        let due = chrono::NaiveDate::parse_from_str(next.str("due").unwrap(), "%Y-%m-%d").unwrap();
+        assert!(due > chrono::Local::now().date_naive());
+        assert_eq!((due - chrono::NaiveDate::from_ymd_opt(2020, 1, 6).unwrap()).num_days() % 7, 0);
+        // Reopened and closed again: no second copy.
+        w.update(&id, obj(json!({"status": "todo"})), None, None).unwrap();
+        w.update(&id, obj(json!({"status": "done"})), None, None).unwrap();
+        assert_eq!(w.scan().records.iter().filter(|r| r.str("title") == Some("Weekly review")).count(), 2);
+    }
+
+    #[test]
+    fn a_new_project_gets_the_template_tasks() {
+        let (d, w) = ws();
+        std::fs::create_dir_all(d.path().join("_Templates")).unwrap();
+        std::fs::write(d.path().join(TEMPLATE_FILE), "# Project tasks\nA note, not a task.\n\n- Write the README !h #docs\n- [ ] Set up CI\n").unwrap();
+        let p = w.create("project", obj(json!({"name": "Fresh"})), "").unwrap().id;
+        let made = w.apply_project_template(&p).unwrap();
+        assert_eq!(made.iter().map(|t| t.title()).collect::<Vec<_>>(), vec!["Write the README", "Set up CI"]);
+        assert_eq!((made[0].str("priority"), made[0].project.as_deref()), (Some("high"), Some(p.as_str())));
+        // The template itself is not a record.
+        assert!(w.scan().records.iter().all(|r| !r.path.starts_with("_Templates")));
     }
 
     #[test]

@@ -23,8 +23,8 @@ import { animate, AnimatePresence, motion, useMotionValue, useReducedMotion, use
 import clsx from "clsx";
 import { createPortal } from "react-dom";
 import { SIDEBAR_DROP_ID } from "../components/Shell";
-import { Archive, Ban, CalendarDays, Eye, ChevronLeft, ChevronRight, Columns3, List, Pencil, Plus, Search, Trash2, X } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Archive, Ban, Bot, CalendarDays, Hourglass, Repeat2, Eye, ChevronLeft, ChevronRight, Columns3, List, Pencil, Plus, Search, Trash2, X } from "lucide-react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, errorText, type Fields, type RecordT } from "../lib/api";
 import {
   BOARD_STATUSES,
@@ -45,12 +45,17 @@ import {
   taskColor,
   TASK_COLORS,
   taskColorLabel,
+  claimOf,
+  withNum,
+  repeatLabel,
 } from "../lib/meta";
-import { useRecord, useRecords, useStore } from "../lib/store";
+import { useRecord, useRecords, useStore, whileWriting } from "../lib/store";
 import { CARD_IN_AIR_Z, pauseAgentMotion } from "../lib/agentMotion";
 import { anonCls, useAnon } from "../lib/anon";
 import { Button, Chip, Empty, IconButton, Label, Modal, PageHeader, Segmented, Select, softSpring, SpaceHint, spring, Switch, useOutside, useSpaceToConfirm } from "../components/ui";
 import { FolderIcon, TaskIcon } from "../components/TaskIcon";
+import { ClaimBadge } from "../components/Claim";
+import { waitingOn } from "../lib/focus";
 import { bump, Heatmap, type DayCounts } from "../components/Heatmap";
 import { LOCALE, capital, plural, tr, tx } from "../lib/i18n";
 
@@ -86,6 +91,8 @@ export function Tasks({ projectId, embedded }: { projectId?: string; embedded?: 
   const [project, setProject] = useState<string>(projectId ?? "all");
   const [prio, setPrio] = useState("all");
   const [q, setQ] = useState("");
+  // Only the tasks an agent is working on now (a running claim, see claim_task).
+  const [onlyClaimed, setOnlyClaimed] = useState(false);
   // Columns switched off in the Columns menu: their tasks stay as they are, only not drawn.
   // Remembered in settings.json for each workspace; Archived is off until the owner turns it on.
   const hiddenList = useStore((s) => s.info?.settings.hidden_columns?.[s.info.settings.workspace ?? ""]);
@@ -116,10 +123,12 @@ export function Tasks({ projectId, embedded }: { projectId?: string; embedded?: 
       if (project === "global" && t.project) return false;
       if (project !== "all" && project !== "global" && t.project !== project) return false;
       if (prio !== "all" && str(t, "priority") !== prio) return false;
+      if (onlyClaimed && !claimOf(t)) return false;
       if (ql && !(title(t).toLowerCase().includes(ql) || list(t, "tags").some((x) => x.toLowerCase().includes(ql)) || t.id.includes(ql))) return false;
       return true;
     });
-  }, [all, project, prio, q, hidden]);
+  }, [all, project, prio, q, hidden, onlyClaimed]);
+  const claimedCount = useMemo(() => all.filter((t) => claimOf(t)).length, [all]);
 
   // A task that names a group that no longer exists is a task outside groups.
   const groupOf = useMemo<GroupOf>(() => {
@@ -132,10 +141,10 @@ export function Tasks({ projectId, embedded }: { projectId?: string; embedded?: 
   const folders = useMemo(() => {
     const shown = new Set(tasks.map(groupOf));
     const filled = new Set(all.filter((t) => str(t, "status") !== "archived").map(groupOf));
-    const narrowed = prio !== "all" || q.trim() !== "";
+    const narrowed = prio !== "all" || q.trim() !== "" || onlyClaimed;
     const inScope = (g: RecordT) => project === "all" || (project === "global" ? !g.project : g.project === project);
     return groups.filter((g) => shown.has(g.id) || (!filled.has(g.id) && !narrowed && inScope(g))).sort((a, b) => title(a).localeCompare(title(b)));
-  }, [groups, tasks, all, groupOf, prio, q, project]);
+  }, [groups, tasks, all, groupOf, prio, q, project, onlyClaimed]);
   const folderProps: FolderProps = { folders, groupOf, onEditGroup: (id) => setGroupForm({ id }), onNewGroup: (column) => setGroupForm({ column }) };
 
   const columns = useMemo(() => COLUMN_IDS.filter((c) => !hidden.has(c)), [hidden]);
@@ -192,6 +201,20 @@ export function Tasks({ projectId, embedded }: { projectId?: string; embedded?: 
         options={[{ value: "all", label: tr("Any priority") }, ...TASK_PRIORITIES.map((p) => ({ value: p, label: priorityLabel[p], color: priorityColor[p] }))]}
       />
       <ColumnsMenu hidden={hidden} onChange={setHidden} />
+      {(claimedCount > 0 || onlyClaimed) && (
+        <Button
+          size="sm"
+          variant="ghost"
+          icon={<Bot size={14} />}
+          aria-pressed={onlyClaimed}
+          data-tip={tr("Show only tasks an agent is working on")}
+          onClick={() => setOnlyClaimed((v) => !v)}
+          className={clsx(onlyClaimed && "bg-hover text-text")}
+        >
+          {tr("Taken by agents")}
+          <span className="tabular text-faint">{claimedCount}</span>
+        </Button>
+      )}
       <span className="ml-auto text-xs tabular text-faint">{plural(tasks.length, "task")}</span>
     </div>
   );
@@ -363,7 +386,7 @@ function GroupEditor({ form, onClose, project }: { form: GroupForm | null; onClo
     if (!id) return;
     onClose();
     try {
-      await api.remove(id);
+      await whileWriting(() => api.remove(id));
       toast(tr("Group deleted. Its tasks are still on the board."), "ok");
     } catch (e) {
       toast(errorText(e), "error");
@@ -559,13 +582,12 @@ const boardCollision: CollisionDetection = (args) => {
   return [];
 };
 
-/** Archive (grey) and delete (red) drop areas, drawn over the sidebar for the duration of a drag. */
+/**
+ * Archive (grey) and delete (red) drop areas, drawn over the sidebar for the duration of a drag.
+ * Only while the sidebar is shown: a folded sidebar has no room for them, and areas that cannot
+ * be seen only catch cards meant for the first column.
+ */
 function SidebarDropZones() {
-  // A folded sidebar opens while the card is held, so that its drop areas can be reached.
-  useEffect(() => {
-    useStore.setState({ dragging: true });
-    return () => useStore.setState({ dragging: false });
-  }, []);
   const host = typeof document === "undefined" ? null : document.getElementById(SIDEBAR_DROP_ID);
   if (!host) return null;
   return createPortal(
@@ -646,13 +668,28 @@ function Board({ tasks, columns, folders, groupOf, onEditGroup, onNewGroup, proj
   const openQuickTask = useStore((s) => s.openQuickTask);
   const toggleFolder = useToggleFolder();
   const byId = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks]);
+  // Every task, the hidden and filtered ones too: a card waits for its open dependencies wherever they are.
+  const everyTask = useRecords("task");
+  const waiting = useMemo(() => {
+    const all = new Map(everyTask.map((t) => [t.id, t]));
+    const out = new Map<string, string>();
+    for (const t of tasks) {
+      const open = waitingOn(t, all);
+      if (open.length) out.set(t.id, open.map(title).join("\n"));
+    }
+    return out;
+  }, [tasks, everyTask]);
   const groupOfId = (id: string) => groupOf(byId.get(id));
   // Per column: its folders, the number of its tasks, and the cards that can be seen and sorted.
   // The cards of a closed folder are not among them. Cards of open folders come first, folder by
   // folder, then the cards outside folders: the same order as on screen.
+  // A group gets a folder in a column only for two cards or more there: one card of a group is
+  // drawn as an ordinary card of the column (it stays in its group), so it is not hidden behind
+  // a folder with a single thing in it. A group with no task at all keeps its empty folder.
   const layout = useMemo(() => {
     const cards: Cols = {};
     const shown: Record<string, { group: RecordT; count: number }[]> = {};
+    const foldered: Record<string, Set<string>> = {};
     const counts: Record<string, number> = {};
     const filled = new Set(tasks.map(groupOf));
     // An empty folder waits in its own column; if that one is switched off, in "To do" or the first shown.
@@ -663,34 +700,54 @@ function Board({ tasks, columns, folders, groupOf, onEditGroup, onNewGroup, proj
       counts[s] = inCol.length;
       shown[s] = folders
         .map((group) => ({ group, count: inCol.filter((t) => groupOf(t) === group.id).length }))
-        .filter((f) => f.count > 0 || (s === home(f.group) && !filled.has(f.group.id)));
+        .filter((f) => f.count > 1 || (f.count === 0 && s === home(f.group) && !filled.has(f.group.id)));
+      foldered[s] = new Set(shown[s].map((f) => f.group.id));
       const open = shown[s].filter((f) => isOpen(f.group, s));
-      cards[s] = [...open.flatMap((f) => inCol.filter((t) => groupOf(t) === f.group.id)), ...inCol.filter((t) => !groupOf(t))].map((t) => t.id);
+      cards[s] = [...open.flatMap((f) => inCol.filter((t) => groupOf(t) === f.group.id)), ...inCol.filter((t) => !foldered[s].has(groupOf(t)))].map((t) => t.id);
     }
-    return { cards, shown, counts };
+    return { cards, shown, counts, foldered };
   }, [tasks, columns, folders, groupOf]);
+  /** Where a card stands in a column: the group whose folder it is drawn in, or "" for a plain card. */
+  const areaIn = (col: string | undefined, id: string) => {
+    const group = groupOfId(id);
+    return col && layout.foldered[col]?.has(group) ? group : "";
+  };
   const base = layout.cards;
   const [cols, setCols] = useState(base);
+  const sidebarShown = useStore((s) => !s.info?.settings.sidebar_collapsed);
   const [activeId, setActiveId] = useState<string | null>(null);
   // Column under the pointer (whether over a card or over empty space) — highlighted as a whole.
   const [overCol, setOverCol] = useState<string | null>(null);
   // Folder under the held card: it opens to take the card.
   const [overFolder, setOverFolder] = useState<string | null>(null);
-  // Where a card carried into another column was put there: a group id, or "" outside folders.
+  // Where a card carried into another column was put there: a folder's group id, or "" among plain cards.
   // `null` while the card is still in its own column and drawn in its own place.
   const [hopGroup, setHopGroup] = useState<string | null>(null);
   // The group the held card gets when it is dropped now ("" = none): the group of the card or
-  // folder it was last over.
+  // folder it was last over. A card that was drawn as a plain card keeps its own group among
+  // plain cards; one taken out of a folder leaves its group there.
   const dropGroup = useRef("");
+  // The place it lands in: the folder of a group, or "" among the plain cards of the column.
+  const dropArea = useRef("");
+  // The group the held card keeps when it is put among plain cards.
+  const keepGroup = useRef("");
   // The folder that is held: a folder is dragged to another column with the cards it has there.
   const [heldFolder, setHeldFolder] = useState<{ status: string; group: string } | null>(null);
   // A card dropped on a sidebar area, or a folder dropped on another column, leaves its place:
   // it must not fly back there first.
   const [flyHome, setFlyHome] = useState(true);
-  // Before paint, so a change made by an agent is measured and animated in one frame (agentMotion).
-  useLayoutEffect(() => setCols(base), [base]);
   // While a card is held, changes from outside are drawn without motion: the board is already moving.
   const dragging = !!activeId || !!heldFolder;
+  // The board follows the files, but not while something is held: a reload in the middle of a
+  // drag put the held card back into its old column, and the drag seemed to stop or the card
+  // went back on drop. What changed meanwhile is drawn when the drag ends.
+  // Set during render, not in an effect: the new cards are drawn in the same pass (an opening
+  // folder gets its cards at once, and agentMotion measures the change in one frame).
+  const [drawnBase, setDrawnBase] = useState(base);
+  if (!dragging && drawnBase !== base) {
+    setDrawnBase(base);
+    setCols(base);
+  }
   useEffect(() => {
     pauseAgentMotion(dragging);
     return () => pauseAgentMotion(false);
@@ -720,8 +777,7 @@ function Board({ tasks, columns, folders, groupOf, onEditGroup, onNewGroup, proj
         : {},
     );
     try {
-      if (remove) await api.remove(id);
-      else await api.update(id, { status: "archived" });
+      await whileWriting<unknown>(() => (remove ? api.remove(id) : api.update(id, { status: "archived" })));
       toast(remove ? tr("Deleted: {name} — moved to Archive/Deleted", { name }) : tr("Archived: {name}", { name }), "ok");
     } catch (err) {
       toast(errorText(err), "error");
@@ -747,7 +803,7 @@ function Board({ tasks, columns, folders, groupOf, onEditGroup, onNewGroup, proj
         : {},
     );
     try {
-      await Promise.all([...writes].map(([x, changes]) => api.update(x, changes)));
+      await whileWriting(() => Promise.all([...writes].map(([x, changes]) => api.update(x, changes))));
       if (to === "done" && str(moved, "status") !== "done") toast(tr("Done: {title}", { title: title(moved) }), "ok");
     } catch (err) {
       toast(errorText(err), "error");
@@ -790,7 +846,7 @@ function Board({ tasks, columns, folders, groupOf, onEditGroup, onNewGroup, proj
         : {},
     );
     try {
-      await api.moveGroup(folder.group, folder.status, to);
+      await whileWriting(() => api.moveGroup(folder.group, folder.status, to));
       if (moved.length) toast(tr("Moved to {status}: {count}", { status: statusLabel[to], count: plural(moved.length, "task") }), "ok");
     } catch (err) {
       toast(errorText(err), "error");
@@ -826,6 +882,8 @@ function Board({ tasks, columns, folders, groupOf, onEditGroup, onNewGroup, proj
       return;
     }
     dropGroup.current = groupOfId(id);
+    dropArea.current = areaIn(findCol(id), id);
+    keepGroup.current = dropArea.current ? "" : groupOfId(id);
     dragX.jump(0);
     dragY.jump(0);
     lift.jump(0);
@@ -847,13 +905,18 @@ function Board({ tasks, columns, folders, groupOf, onEditGroup, onNewGroup, proj
     // A folder takes the card as it is: the board does not make room for it.
     if (folder) {
       dropGroup.current = folder.group;
+      dropArea.current = folder.group;
       return;
     }
-    // Over a card: its group. Over the free space of a column: no group. Over its own slot: no news.
-    if (overId !== id) dropGroup.current = overId in cols ? "" : groupOfId(overId);
+    // Over a card in a folder: that folder. Over a plain card or the free space of a column: among
+    // the plain cards. Over its own slot: no news.
+    if (overId !== id) {
+      dropArea.current = overId in cols ? "" : areaIn(findCol(overId), overId);
+      dropGroup.current = dropArea.current || keepGroup.current;
+    }
     const to = findCol(overId);
     if (!to || findCol(id) === to) return;
-    const group = dropGroup.current;
+    const group = dropArea.current;
     // The column makes room only when the card stays over it (see HOP_MS).
     hopTimer.current = window.setTimeout(() => {
       setCols((c) => hop(c, id, overId));
@@ -904,9 +967,10 @@ function Board({ tasks, columns, folders, groupOf, onEditGroup, onNewGroup, proj
     const group = dropGroup.current;
     const groupChanged = group !== groupOf(task);
     const statusChanged = (str(task, "status") || "todo") !== col;
-    // The card is ordered among the cards it now stands with: its folder, or the cards outside folders.
-    const peers = ids.filter((x) => x === id || groupOfId(x) === group);
-    const before = (base[col] ?? []).filter((x) => groupOfId(x) === group);
+    // The card is ordered among the cards it now stands with: its folder, or the plain cards.
+    const area = dropArea.current;
+    const peers = ids.filter((x) => x === id || areaIn(col, x) === area);
+    const before = (base[col] ?? []).filter((x) => areaIn(col, x) === area);
     if (!statusChanged && !groupChanged && JSON.stringify(peers) === JSON.stringify(before)) return;
     // Work out every file change first.
     const writes = new Map<string, Fields>();
@@ -941,14 +1005,14 @@ function Board({ tasks, columns, folders, groupOf, onEditGroup, onNewGroup, proj
           // The held card is drawn where it was put when it came into this column (hopGroup);
           // every other card, and the held one in its own column, in its own group.
           const place = (id: string) => {
-            const group = id === activeId && hopGroup !== null ? hopGroup : groupOfId(id);
+            const group = id === activeId && hopGroup !== null ? hopGroup : areaIn(s, id);
             return open.has(group) ? group : "";
           };
           const inFolder = (group: string) => ids.filter((id) => place(id) === group);
           const loose = ids.filter((id) => !place(id));
           const card = (id: string, folder: boolean) => {
             const t = byId.get(id);
-            return t ? <SortableCard key={id} t={t} inFolder={folder} project={showProject && t.project ? projectName.get(t.project) : undefined} /> : null;
+            return t ? <SortableCard key={id} t={t} inFolder={folder} waits={waiting.get(id)} project={showProject && t.project ? projectName.get(t.project) : undefined} /> : null;
           };
           return (
             <Column key={s} status={s} highlight={dragging && overCol === s} count={layout.counts[s] ?? 0} onAddTask={() => openQuickTask({ status: s })} onAddGroup={() => onNewGroup(s)}>
@@ -974,7 +1038,7 @@ function Board({ tasks, columns, folders, groupOf, onEditGroup, onNewGroup, proj
           );
         })}
       </div>
-      <AnimatePresence>{activeId && <SidebarDropZones />}</AnimatePresence>
+      <AnimatePresence>{activeId && sidebarShown && <SidebarDropZones />}</AnimatePresence>
       <Modal open={!!deleting} onClose={() => setDeleting(null)} title={tr("Delete this task?")} width={440}>
         <p className="px-5 pt-2 text-sm text-muted">
           {tx("{title} moves to {folder}, so you can restore it from there.", { title: <span className="text-text">{deleting?.title}</span>, folder: <span className="font-mono text-text">Archive/Deleted/</span> })}
@@ -995,7 +1059,7 @@ function Board({ tasks, columns, folders, groupOf, onEditGroup, onNewGroup, proj
             <FolderHead group={byGroup.get(heldFolder.group)!} count={heldCount} open={false} target onToggle={noop} onEdit={noop} />
           </div>
         ) : active ? (
-          <TiltCard x={dragX} y={dragY} lift={lift} inFolder={!!groupOf(active)}>
+          <TiltCard x={dragX} y={dragY} lift={lift} inFolder={!!areaIn(findCol(active.id), active.id)}>
             <Card t={active} project={showProject && active.project ? projectName.get(active.project) : undefined} lifted />
           </TiltCard>
         ) : null}
@@ -1159,7 +1223,7 @@ function BoardFolder({ status, target, children, ...head }: { status: string; ch
   );
 }
 
-function SortableCard({ t, project, inFolder }: { t: RecordT; project?: string; inFolder: boolean }) {
+function SortableCard({ t, project, inFolder, waits }: { t: RecordT; project?: string; inFolder: boolean; waits?: string }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: t.id });
   return (
     <div
@@ -1171,12 +1235,17 @@ function SortableCard({ t, project, inFolder }: { t: RecordT; project?: string; 
       {...listeners}
       className={clsx("outline-none", SLOT, inFolder && [FOLDER_INDENT, FOLDER_LINE], isDragging && "opacity-30")}
     >
-      <Card t={t} project={project} />
+      <Card t={t} project={project} waits={waits} />
     </div>
   );
 }
 
-function Card({ t, project, lifted }: { t: RecordT; project?: string; lifted?: boolean }) {
+/** Drawn again only when its task changes: a board with many cards stays light while one is dragged. */
+/**
+ * `waits`: the titles of the open tasks this one depends on (`depends_on`), one per line. Such a
+ * card is drawn dimmed: it cannot be done yet, and agents are not given it (`next_task`).
+ */
+const Card = memo(function Card({ t, project, lifted, waits }: { t: RecordT; project?: string; lifted?: boolean; waits?: string }) {
   const edit = useStore((s) => s.edit);
   const selected = useStore((s) => s.editing === t.id);
   const prio = str(t, "priority") || "medium";
@@ -1197,6 +1266,7 @@ function Card({ t, project, lifted }: { t: RecordT; project?: string; lifted?: b
       className={clsx(
         "group relative rounded-xl border bg-surface px-3 py-2.5 transition-[border-color,box-shadow,background,filter] duration-150",
         anonCls(hide),
+        waits && !lifted && "opacity-60 hover:opacity-100",
         lifted ? "border-accent shadow-[var(--shadow-pop)]" : paint ? "shadow-[var(--shadow)] hover:brightness-110" : "border-line hover:border-faint shadow-[var(--shadow)]",
         selected && "border-accent",
       )}
@@ -1207,6 +1277,18 @@ function Card({ t, project, lifted }: { t: RecordT; project?: string; lifted?: b
         {title(t)}
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
+        <ClaimBadge t={t} />
+        {repeatLabel[str(t, "repeat")] && (
+          <span className="inline-flex items-center text-faint" data-tip={repeatLabel[str(t, "repeat")]}>
+            <Repeat2 size={12} />
+          </span>
+        )}
+        {waits && (
+          <span className="inline-flex items-center gap-1 text-faint" data-tip={tr("Waits for:\n{tasks}", { tasks: waits })}>
+            <Hourglass size={11} />
+            {plural(waits.split("\n").length, "open dependency")}
+          </span>
+        )}
         {project && <span className="max-w-[140px] truncate text-muted">{project}</span>}
         {tags.slice(0, 3).map((x) => (
           <span key={x} className="rounded bg-raised px-1.5 py-px text-2xs text-muted">
@@ -1217,7 +1299,7 @@ function Card({ t, project, lifted }: { t: RecordT; project?: string; lifted?: b
       </div>
     </div>
   );
-}
+});
 
 // ------------------------------------------------------------------ list
 
@@ -1286,6 +1368,7 @@ function ListView({ tasks, folders, groupOf, onEditGroup, projectName, showProje
             {title(t)}
           </button>
           {list(t, "tags").length > 0 && <span className="ml-2 text-xs text-faint">{list(t, "tags").map((x) => `#${x}`).join(" ")}</span>}
+          <ClaimBadge t={t} className="ml-2 align-middle" />
         </td>
         {showProject && <td className="px-3 py-2 text-xs text-muted">{t.project ? projectName.get(t.project) ?? t.project : tr("Global")}</td>}
         <td className="px-3 py-1.5">
@@ -1305,7 +1388,7 @@ function ListView({ tasks, folders, groupOf, onEditGroup, projectName, showProje
           />
         </td>
         <td className={clsx("px-3 py-2 text-xs tabular", isOverdue(t) ? "text-p1" : "text-muted")}>{str(t, "due") ? relDay(str(t, "due")) : "—"}</td>
-        <td className="px-3 py-2 text-xs text-faint tabular">{new Date(t.mtime).toLocaleDateString(LOCALE, { month: "short", day: "numeric" })}</td>
+        <td className="px-3 py-2 text-xs text-faint tabular">{withNum(new Date(t.mtime).toLocaleDateString(LOCALE, { month: "short", day: "numeric" }), new Date(t.mtime))}</td>
       </motion.tr>
     );
   };

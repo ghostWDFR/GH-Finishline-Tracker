@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "quick",
+  "description": "Quick entry window: makes a task from one line. No dialogs, no files.",
+  "windows": ["quick"],
+  "permissions": ["core:default"]
+}

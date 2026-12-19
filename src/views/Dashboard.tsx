@@ -17,12 +17,15 @@ import {
   projectPriorityLabel,
   projectRepos,
   repoLabel,
+  numDate,
   relDay,
+  relWords,
   sortProjects,
   statusLabel,
   str,
   title,
   today,
+  withNum,
 } from "../lib/meta";
 import { useRepoStatus } from "../lib/repos";
 import { anonCls, useAnon } from "../lib/anon";
@@ -52,7 +55,7 @@ export function Dashboard() {
   const dueToday = open.filter((t) => str(t, "due").slice(0, 10) === today());
   const blocked = open.filter((t) => str(t, "status") === "blocked");
 
-  const dateLine = capital(new Date().toLocaleDateString(LOCALE, { weekday: "long", month: "long", day: "numeric" }));
+  const dateLine = withNum(capital(new Date().toLocaleDateString(LOCALE, { weekday: "long", month: "long", day: "numeric" })), new Date());
   const summary = [
     dueToday.length ? tr("{n} due today", { n: dueToday.length }) : null,
     overdue.length ? tr("{n} overdue", { n: overdue.length }) : null,
@@ -390,7 +393,7 @@ function PriorityWork({ tasks, projects }: { tasks: RecordT[]; projects: RecordT
                   {str(t, "status") === "in_progress" && <Chip color="var(--accent)">{tr("In progress")}</Chip>}
                   {str(t, "status") === "blocked" ? <Chip color="var(--p1)">{tr("Blocked")}</Chip> : isBlockedTask(t, taskById) && <Chip color="var(--p1)">{tr("Waiting")}</Chip>}
                   {p && <span className="max-w-[140px] truncate text-xs text-muted">{title(p)}</span>}
-                  {due && <span className={clsx("w-20 text-right text-xs tabular", isOverdue(t) ? "text-p1" : "text-faint")}>{relDay(due)}</span>}
+                  {due && <Day date={due} className={isOverdue(t) ? "text-p1" : "text-faint"} />}
                 </button>
               </motion.li>
             );
@@ -434,7 +437,7 @@ function MoneyCard({ subs }: { subs: SubSummary | null }) {
                 <CalendarClock size={14} className={u.days <= 3 ? "text-orange" : "text-faint"} />
                 <span className="flex-1 truncate">{u.name}</span>
                 <span className="tabular text-muted">{money(u.price, u.currency)}</span>
-                <span className={clsx("w-20 text-right text-xs tabular", u.days <= 3 ? "text-orange" : "text-faint")}>{relDay(u.date)}</span>
+                <Day date={u.date} className={u.days <= 3 ? "text-orange" : "text-faint"} />
               </li>
             ))}
           </ul>
@@ -478,9 +481,19 @@ function PulseRow({ name, path, onClick, hidden }: { name: string; path: string;
           <span className="block truncate text-xs text-faint">{status?.last_commit?.subject ?? (status && !status.exists ? tr("folder not found") : " ")}</span>
         </span>
         <Spark value={c30} />
-        <span className={clsx("w-20 shrink-0 whitespace-nowrap text-right text-xs tabular", stale ? "text-orange" : "text-muted")}>{last ? relDay(last) : "—"}</span>
+        {last ? <Day date={last} className={stale ? "text-orange" : "text-muted"} /> : <span className="w-[88px] shrink-0 text-right text-xs text-muted">—</span>}
       </button>
     </li>
+  );
+}
+
+/** A date in a narrow column: the words on top ("2 days ago"), the numbers under them. */
+function Day({ date, className }: { date: string; className: string }) {
+  return (
+    <span className="flex w-[88px] shrink-0 flex-col items-end text-right leading-tight">
+      <span className={clsx("max-w-full truncate text-xs", className)}>{relWords(date)}</span>
+      <span className="text-2xs tabular text-faint">{numDate(date)}</span>
+    </span>
   );
 }
 

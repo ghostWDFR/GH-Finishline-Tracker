@@ -2,20 +2,22 @@
 //! built on the same `Workspace` business rules as the desktop UI.
 
 use crate::schema;
-use crate::workspace::{project_repositories, repository_label, repository_name, Record, Snapshot, Workspace};
+use crate::workspace::{active_claim, claim_until, project_repositories, repository_label, repository_name, Record, Snapshot, Workspace, CLAIM_FIELDS, CLAIM_MINUTES};
 use crate::{finance, fsutil, git, repo};
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-pub const TOOLS_VERSION: &str = "1.9.0";
+pub const TOOLS_VERSION: &str = "1.12.0";
 
 /// What a tool call may touch.
 pub struct Ctx {
     pub ws: Arc<Workspace>,
     /// Repository roots the owner approved for read-only agent access (normalized, lowercase).
     pub approved_repos: Vec<String>,
+    /// Who calls: the agent's name (and the label of a subagent), written to the claims it takes.
+    pub agent: Option<String>,
 }
 
 pub fn norm_repo(p: &str) -> String {
@@ -63,6 +65,27 @@ fn tool(name: &str, title: &str, desc: &str, input: Value, read_only: bool, dest
     })
 }
 
+/// Adds the `claim` key that changes of a claimed task need (see `claim_task`).
+fn with_claim(mut props: Value) -> Value {
+    if let Some(p) = props.as_object_mut() {
+        p.insert("claim".into(), s("The claim key from claim_task, needed while you hold the task; each use extends the claim"));
+    }
+    props
+}
+
+/// The claim check of an agent's change, run under the write lock (`Workspace::update_checked`):
+/// a task claimed by someone else is refused, and a change made with the key extends the claim.
+fn claim_check(key: Option<&str>) -> impl FnOnce(&Record, &mut Map<String, Value>) -> Result<()> + '_ {
+    move |rec, changes| {
+        let Some(c) = active_claim(rec, &fsutil::now_iso()) else { return Ok(()) };
+        if key != Some(c.key) {
+            bail!("{}", c.refusal(&rec.id));
+        }
+        changes.insert("claim_until".into(), json!(claim_until()));
+        Ok(())
+    }
+}
+
 fn repo_args(extra: Value, required: &[&str]) -> Value {
     let mut props = json!({
         "project": s("Project id that owns the repository"),
@@ -86,8 +109,10 @@ pub fn definitions() -> Vec<Value> {
         "priority": e(schema::TASK_PRIORITIES, "Task priority"),
         "color": e(schema::TASK_COLORS, "Colour of the task card, a visual label the owner chooses. Set it only when asked; it does not mean status or priority."),
         "icon": e(schema::TASK_ICONS, "Icon that shows what kind of work the task is"),
-        "group": s("Id of the task group (folder) to keep the task in, from list_task_groups; null takes it out"),
+        "group": s("Id of the task group (folder) to keep the task in, from list_task_groups; null takes it out. Optional: most tasks need no group (see create_task_group). When the last open task leaves a group (or is archived), the empty group is deleted."),
         "due": s("Due date YYYY-MM-DD"),
+        "milestone": s("Id of the milestone the task belongs to; null takes it out"),
+        "repeat": e(schema::TASK_REPEATS, "A recurring task: when it is set to done, its next copy is made in To do, due one period later. Set it only when asked."),
         "tags": arr("Tags"),
         "estimate": s("Estimated effort, e.g. 2h, 3d"),
         "depends_on": arr("Ids of tasks this task depends on"),
@@ -183,14 +208,25 @@ pub fn definitions() -> Vec<Value> {
         }), &[]), true, false),
         tool("get_task", "Get task", "One task with its Markdown body.", obj(json!({"id": s("Task id")}), &["id"]), true, false),
         tool("create_task", "Create task", "Create a task file. Check list_tasks first to avoid duplicates.", obj(task_fields.clone(), &["title"]), false, false),
-        tool("update_task", "Update task", "Change task fields and/or body. Pass only what changes; null removes a field.", obj(with_id(&task_fields, "Task id"), &["id"]), false, false),
-        tool("move_task", "Move task", "Move a task to another project (its file moves too) or to global tasks. The id stays the same.", obj(json!({"id": s("Task id"), "project": s("Target project id; omit or empty for global")}), &["id"]), false, false),
-        tool("archive_task", "Archive task", "Set a task's status to archived (the file is kept).", obj(json!({"id": s("Task id")}), &["id"]), false, false),
+        tool("update_task", "Update task", "Change task fields and/or body. Pass only what changes; null removes a field. A task claimed by another agent is refused (see claim_task).", obj(with_claim(with_id(&task_fields, "Task id")), &["id"]), false, false),
+        tool("move_task", "Move task", "Move a task to another project (its file moves too) or to global tasks. The id stays the same.", obj(with_claim(json!({"id": s("Task id"), "project": s("Target project id; omit or empty for global")})), &["id"]), false, false),
+        tool("archive_task", "Archive task", "Set a task's status to archived (the file is kept). If it was the last open task of its group, the empty group is deleted.", obj(with_claim(json!({"id": s("Task id")})), &["id"]), false, false),
+        tool("claim_task", "Claim task", "Take a task for your work, so that no other agent works on it at the same time. Returns a claim key: pass it as `claim` with every update_task / move_task / archive_task of this task; each of them extends the claim by 30 minutes. A claim that is not used for 30 minutes runs out and the task is free again. Refused while another agent holds the task: then take another task. Release it with release_task when your work on it ends; a task that becomes done or archived is released by itself. The owner's edits in the app ignore claims.", obj(json!({
+            "id": s("Task id"),
+            "label": s("Short name of this piece of work or subagent, e.g. backend-1; shown with your agent name"),
+            "claim": s("The key of your running claim, to extend it instead of taking a new one"),
+        }), &["id"]), false, false),
+        tool("next_task", "Next task", "Take the next task to work on, from the queue of ready tasks: in To do, not claimed by another agent, every task in its depends_on done, its project not paused or finished. The most important one comes first (priority, then due date, then the order on the board). It is claimed for you and set to in_progress in the same step, so agents asking at the same time never get the same task. Returns the task with its body and the claim key (see claim_task), or `task: null` when nothing is ready. When your work is finished, set it to review (not done: the owner checks it) with the claim key, then release_task.", obj(json!({
+            "project": s("Only tasks of this project id, or `global` for tasks without a project"),
+            "tag": s("Only tasks with this tag"),
+            "label": s("Short name of this piece of work or subagent, e.g. backend-1; shown with your agent name"),
+        }), &[]), false, false),
+        tool("release_task", "Release task", "Let a task you claimed go, so other agents can take it. Needs the claim key while the claim runs.", obj(json!({"id": s("Task id"), "claim": s("The claim key from claim_task")}), &["id"]), false, false),
         tool("list_task_groups", "List task groups", "Task groups: folders the owner keeps related tasks in on the board. Each comes with the number of open tasks in it.", obj(json!({
             "project": s("Only groups made for this project id, or `global` for groups without a project"),
         }), &[]), true, false),
         tool("get_task_group", "Get task group", "One task group with the tasks kept in it.", obj(json!({"id": s("Group id"), "include_archived": json!({"type": "boolean", "description": "Also list archived tasks of the group"})}), &["id"]), true, false),
-        tool("create_task_group", "Create task group", "Create a folder for related tasks. Put tasks into it with the `group` field of create_task / update_task. Check list_task_groups first to avoid duplicates.", obj(json!({
+        tool("create_task_group", "Create task group", "Create a folder for related tasks. Make one only when it carries meaning: several tasks (at least two, usually more) that belong together as one piece of work, such as the steps of a feature or a release checklist. Do not make a group for a single task, and do not group tasks just because groups exist; a task outside groups is the normal case. Check list_task_groups first and reuse a group that fits. Put tasks into it with the `group` field of create_task / update_task. A group whose last open task leaves it is deleted, so never leave one empty.", obj(json!({
             "title": s("Name of the folder"),
             "project": s("Project id the group is made for; omit for a group of the whole workspace"),
             "color": e(schema::TASK_COLORS, "Colour of the folder. Set it only when asked."),
@@ -281,7 +317,7 @@ pub fn definitions() -> Vec<Value> {
 pub fn is_write(name: &str) -> bool {
     matches!(
         name,
-        "create_project" | "update_project" | "link_repository" | "rename_repository" | "create_task" | "update_task" | "move_task" | "archive_task" | "create_task_group" | "update_task_group" | "move_task_group" | "delete_task_group" | "create_subscription" | "update_subscription" | "create_income" | "update_income" | "create_expense" | "update_expense" | "create_report" | "archive_report" | "delete_report"
+        "create_project" | "update_project" | "link_repository" | "rename_repository" | "create_task" | "update_task" | "move_task" | "archive_task" | "claim_task" | "next_task" | "release_task" | "create_task_group" | "update_task_group" | "move_task_group" | "delete_task_group" | "create_subscription" | "update_subscription" | "create_income" | "update_income" | "create_expense" | "update_expense" | "create_report" | "archive_report" | "delete_report"
     )
 }
 
@@ -355,6 +391,11 @@ fn task_view(r: &Record, body: bool) -> Value {
         "due": r.fm.get("due"), "tags": r.fm.get("tags"), "icon": r.fm.get("icon"), "group": r.fm.get("group"), "estimate": r.fm.get("estimate"), "depends_on": r.fm.get("depends_on"),
         "created": r.fm.get("created"), "updated": r.fm.get("updated"), "path": r.path, "version": r.hash,
     });
+    // A running claim: who works on the task and until when (see claim_task).
+    if let Some(c) = active_claim(r, &fsutil::now_iso()) {
+        v["claimed_by"] = json!(c.by);
+        v["claim_until"] = json!(c.until);
+    }
     if body {
         v["body"] = json!(r.body);
     }
@@ -448,6 +489,22 @@ fn append_log(body: &str, entry: &str) -> String {
     }
 }
 
+/// An agent must not leave a group empty: when a task it changed has left its group (another
+/// group, none, or archived) and no open task is left in that group, the group is deleted and the
+/// answer says so (`group_deleted`). Only the agent tools do this; the owner's drag on the board
+/// leaves an empty folder where it is.
+fn note_empty_group(ws: &Workspace, before: Option<&str>, task: &Record, out: &mut Value) -> Result<()> {
+    let Some(group) = before else { return Ok(()) };
+    let left = task.str("group") != Some(group) || task.str("status") == Some("archived");
+    if !left {
+        return Ok(());
+    }
+    if let Some(moved_to) = ws.delete_group_if_empty(group)? {
+        out["group_deleted"] = json!({"id": group, "moved_to": moved_to, "note": "The task was the last open task of this group, so the empty group was deleted. The owner can restore it from Archive/Deleted/."});
+    }
+    Ok(())
+}
+
 pub fn call(ctx: &Ctx, name: &str, args: &Value) -> Result<Value> {
     let empty = Map::new();
     let a = args.as_object().unwrap_or(&empty);
@@ -478,7 +535,8 @@ pub fn call(ctx: &Ctx, name: &str, args: &Value) -> Result<Value> {
                     "Separate confirmed findings (cite files read) from hypotheses and recommendations in reports.",
                     "Do not change `value` or owner decisions; suggest them in a report instead.",
                     "WIP limit: at most 1 project P1 and 2 projects P2.",
-                    "Use `expected_version` from your last read when updating, to avoid overwriting newer edits."
+                    "Use `expected_version` from your last read when updating, to avoid overwriting newer edits.",
+                    "Task groups are optional: make one only for several related tasks that form one piece of work, never for a single task. A task outside groups is the normal case. When the last open task leaves a group, the empty group is deleted."
                 ]
             }))
         }
@@ -581,7 +639,12 @@ pub fn call(ctx: &Ctx, name: &str, args: &Value) -> Result<Value> {
                 fields.remove(*k);
             }
             let r = ws.create("project", fields, body.as_deref().unwrap_or(""))?;
-            Ok(json!({"created": brief(&r)}))
+            let tasks = ws.apply_project_template(&r.id)?;
+            let mut out = json!({"created": brief(&r)});
+            if !tasks.is_empty() {
+                out["tasks_from_template"] = json!(tasks.iter().map(|t| brief(t)).collect::<Vec<_>>());
+            }
+            Ok(out)
         }
         "update_project" => {
             let id = req(a, "id")?.to_string();
@@ -666,14 +729,43 @@ pub fn call(ctx: &Ctx, name: &str, args: &Value) -> Result<Value> {
         "update_task" => {
             let id = req(a, "id")?.to_string();
             let expected = a_str(a, "expected_version").map(str::to_string);
-            let (fields, body) = split_fields(a, &["id", "expected_version"]);
+            let (fields, body) = split_fields(a, &["id", "expected_version", "claim"]);
             if fields.contains_key("project") {
                 bail!("use move_task to change a task's project");
             }
+            if let Some(k) = CLAIM_FIELDS.iter().find(|k| fields.contains_key(**k)) {
+                bail!("`{k}` belongs to a claim: use claim_task and release_task");
+            }
             let snap = ws.scan();
-            by_id(&snap, &id, Some("task"))?;
-            let r = ws.update(&id, fields, body.as_deref(), expected.as_deref())?;
-            Ok(json!({"updated": brief(&r)}))
+            let before = by_id(&snap, &id, Some("task"))?.str("group").map(str::to_string);
+            let r = ws.update_checked(&id, fields, body.as_deref(), expected.as_deref(), claim_check(a_str(a, "claim")))?;
+            let mut out = json!({"updated": brief(&r)});
+            note_empty_group(ws, before.as_deref(), &r, &mut out)?;
+            Ok(out)
+        }
+        "claim_task" => {
+            let id = req(a, "id")?;
+            let agent = ctx.agent.as_deref().filter(|s| !s.is_empty()).unwrap_or("Unknown agent");
+            let c = ws.claim_task(id, agent, a_str(a, "label"), a_str(a, "claim"))?;
+            Ok(json!({
+                "claimed": id, "claim": c.key, "claimed_by": c.by, "claim_until": c.until,
+                "note": format!("Pass \"claim\": \"{}\" with every change of this task; each change extends the claim by {CLAIM_MINUTES} minutes. Release it with release_task when your work on it ends.", c.key),
+            }))
+        }
+        "next_task" => {
+            let agent = ctx.agent.as_deref().filter(|s| !s.is_empty()).unwrap_or("Unknown agent");
+            match ws.next_task(agent, a_str(a, "label"), a_str(a, "project"), a_str(a, "tag"))? {
+                None => Ok(json!({"task": null, "note": "No task is ready: nothing in To do is free with its dependencies done. Ask the owner, or look at list_tasks."})),
+                Some((r, c)) => Ok(json!({
+                    "task": task_view(&r, true), "claimed": r.id, "claim": c.key, "claimed_by": c.by, "claim_until": c.until,
+                    "note": format!("The task is yours and in progress. Pass \"claim\": \"{}\" with every change of it; each change extends the claim by {CLAIM_MINUTES} minutes. When your work is finished, set it to review and release it with release_task.", c.key),
+                })),
+            }
+        }
+        "release_task" => {
+            let id = req(a, "id")?;
+            let released = ws.release_task(id, a_str(a, "claim"))?;
+            Ok(json!({"released": id, "was_claimed": released}))
         }
         "list_task_groups" => {
             let snap = ws.scan();
@@ -741,17 +833,19 @@ pub fn call(ctx: &Ctx, name: &str, args: &Value) -> Result<Value> {
             Ok(json!({"created": brief(&r)}))
         }
         "move_task" => {
-            let r = ws.move_task(req(a, "id")?, a_str(a, "project"))?;
+            let r = ws.move_task_checked(req(a, "id")?, a_str(a, "project"), claim_check(a_str(a, "claim")))?;
             Ok(json!({"moved": brief(&r)}))
         }
         "archive_task" => {
             let id = req(a, "id")?;
             let snap = ws.scan();
-            by_id(&snap, id, Some("task"))?;
+            let before = by_id(&snap, id, Some("task"))?.str("group").map(str::to_string);
             let mut ch = Map::new();
             ch.insert("status".into(), json!("archived"));
-            let r = ws.update(id, ch, None, None)?;
-            Ok(json!({"archived": brief(&r)}))
+            let r = ws.update_checked(id, ch, None, None, claim_check(a_str(a, "claim")))?;
+            let mut out = json!({"archived": brief(&r)});
+            note_empty_group(ws, before.as_deref(), &r, &mut out)?;
+            Ok(out)
         }
         "list_subscriptions" => {
             let snap = ws.scan();
@@ -1043,21 +1137,21 @@ mod tests {
         f.insert("name".into(), json!("P"));
         f.insert("repositories".into(), json!([repo_dir.to_string_lossy()]));
         ws.create("project", f, "").unwrap();
-        let ctx = Ctx { ws: ws.clone(), approved_repos: vec![] };
+        let ctx = Ctx { ws: ws.clone(), approved_repos: vec![], agent: None };
         let err = call(&ctx, "read_repository_file", &json!({"project": "p", "path": "README.md"})).unwrap_err();
         assert!(err.to_string().contains("not shared"));
         let err = call(&ctx, "update_project", &json!({"id": "p", "repositories": ["C:/"]})).unwrap_err();
         assert!(err.to_string().contains("owner"));
-        let ctx = Ctx { ws, approved_repos: vec![norm_repo(&repo_dir.to_string_lossy())] };
+        let ctx = Ctx { ws, approved_repos: vec![norm_repo(&repo_dir.to_string_lossy())], agent: Some("Claude".into()) };
         let ok = call(&ctx, "read_repository_file", &json!({"project": "p", "path": "README.md"})).unwrap();
         assert!(ok["content"].as_str().unwrap().contains("hi"));
         let t = call(&ctx, "create_task", &json!({"title": "From agent", "project": "p", "priority": "high"})).unwrap();
         assert_eq!(t["created"]["id"], "task-p-001");
-        assert_eq!(definitions().len(), 52);
+        assert_eq!(definitions().len(), 55);
 
         // Repository names: agents may set one through the tool, never by editing the field,
         // and neither the path nor read access changes. No read access is needed to rename.
-        let unshared = Ctx { ws: ctx.ws.clone(), approved_repos: vec![] };
+        let unshared = Ctx { ws: ctx.ws.clone(), approved_repos: vec![], agent: None };
         let r = call(&unshared, "rename_repository", &json!({"project": "p", "name": "Dev"})).unwrap();
         assert_eq!(r["name"], "Dev");
         assert_eq!(r["agent_read_access"], false);
@@ -1098,6 +1192,38 @@ mod tests {
         assert_eq!(moved["moved_tasks"], json!(["task-p-001"]));
         assert_eq!(call(&ctx, "get_task", &json!({"id": "task-p-001"})).unwrap()["fields"]["status"], "review");
         assert!(call(&ctx, "move_task_group", &json!({"id": "group-launch", "from": "review", "to": "shelf"})).is_err());
+        // Claims: the holder works with its key, another agent is refused, the owner's edits pass.
+        let t = call(&ctx, "create_task", &json!({"title": "Claimed work", "project": "p"})).unwrap()["created"]["id"].as_str().unwrap().to_string();
+        let claim = call(&ctx, "claim_task", &json!({"id": t, "label": "backend-1"})).unwrap();
+        assert_eq!(claim["claimed_by"], "Claude (backend-1)");
+        let key = claim["claim"].as_str().unwrap().to_string();
+        let other = Ctx { ws: ctx.ws.clone(), approved_repos: vec![], agent: Some("Codex".into()) };
+        let refused = call(&other, "update_task", &json!({"id": t, "priority": "high"})).unwrap_err().to_string();
+        assert!(refused.contains("Claude (backend-1)"), "{refused}");
+        assert!(call(&other, "claim_task", &json!({"id": t})).is_err());
+        assert!(call(&other, "archive_task", &json!({"id": t})).is_err());
+        assert!(call(&other, "move_task", &json!({"id": t})).is_err());
+        assert!(call(&ctx, "update_task", &json!({"id": t, "claim": key, "claim_until": "2100-01-01T00:00:00"})).is_err());
+        call(&ctx, "update_task", &json!({"id": t, "claim": key, "status": "in_progress"})).unwrap();
+        let seen = call(&ctx, "list_tasks", &json!({"status": "in_progress"})).unwrap();
+        assert!(seen["tasks"].as_array().unwrap().iter().any(|x| x["id"] == t.as_str() && x["claimed_by"] == "Claude (backend-1)"));
+        ctx.ws.update(&t, json!({"priority": "low"}).as_object().unwrap().clone(), None, None).unwrap(); // the owner in the app
+        assert!(call(&other, "release_task", &json!({"id": t, "claim": "c-0"})).is_err());
+        assert_eq!(call(&ctx, "release_task", &json!({"id": t, "claim": key})).unwrap()["was_claimed"], true);
+        call(&other, "update_task", &json!({"id": t, "priority": "high"})).unwrap();
+
+        // A group an agent empties is deleted; one that still holds an open task stays.
+        call(&ctx, "create_task_group", &json!({"title": "Short", "project": "p"})).unwrap();
+        let a1 = call(&ctx, "create_task", &json!({"title": "Short one", "project": "p", "group": "group-short"})).unwrap()["created"]["id"].as_str().unwrap().to_string();
+        let a2 = call(&ctx, "create_task", &json!({"title": "Short two", "project": "p", "group": "group-short"})).unwrap()["created"]["id"].as_str().unwrap().to_string();
+        let first = call(&ctx, "update_task", &json!({"id": a1, "group": null, "status": "review"})).unwrap();
+        assert!(first.get("group_deleted").is_none());
+        let renamed_only = call(&ctx, "update_task", &json!({"id": a2, "title": "Short two again"})).unwrap();
+        assert!(renamed_only.get("group_deleted").is_none());
+        let last = call(&ctx, "archive_task", &json!({"id": a2})).unwrap();
+        assert_eq!(last["group_deleted"]["id"], "group-short");
+        assert!(call(&ctx, "get_task_group", &json!({"id": "group-short"})).is_err());
+        assert!(call(&ctx, "get_task", &json!({"id": a2})).unwrap()["fields"].get("group").is_none());
         let gone = call(&ctx, "delete_task_group", &json!({"id": "group-launch"})).unwrap();
         assert_eq!(gone["released_tasks"], json!(["task-p-001"]));
         assert_eq!(call(&ctx, "list_task_groups", &json!({})).unwrap()["count"], 0);
@@ -1163,7 +1289,7 @@ mod tests {
         let other_dir = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
         let other = other_dir.path().join("other");
         std::fs::create_dir_all(&other).unwrap();
-        let ctx = Ctx { ws: ctx.ws.clone(), approved_repos: vec![] };
+        let ctx = Ctx { ws: ctx.ws.clone(), approved_repos: vec![], agent: None };
         let out = call(&ctx, "link_repository", &json!({"path": other.to_string_lossy(), "name": "Other"})).unwrap();
         assert_eq!(out["project"]["id"], "other");
         assert_eq!(out["agent_read_access"], false);
