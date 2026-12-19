@@ -9,7 +9,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { Licenses } from "../components/Licenses";
 import { ExportButton, ImportButton } from "../components/WorkspaceTransfer";
 import { AUTHOR, AUTHOR_URL, REPO_URL } from "../lib/links";
-import { Archive, Bell, FolderOpen, GitBranch, Import, Keyboard, ListChecks, Palette, Workflow, Wrench } from "lucide-react";
+import { Archive, Bell, FolderOpen, GitBranch, Import, Info, Keyboard, ListChecks, Palette, Workflow, Wrench } from "lucide-react";
 import { motion } from "motion/react";
 import { useEffect, useState, type ReactNode } from "react";
 import { api, errorText, type Background, type Commit, type RepoStatus, type RulesInfo, type TemplateInfo } from "../lib/api";
@@ -43,7 +43,7 @@ export function SettingsView() {
       <PageHeader title={tr("Settings")} />
       <div className="flex min-h-0 flex-1 gap-6 pl-8">
         <SettingsTabs value={tab} onChange={pickTab} />
-        {/* Only the panels of the open tab scroll; the menu and the strip below stay in place. */}
+        {/* Only the panels of the open tab scroll; the menu stays in place. */}
         <div className="@container min-h-0 flex-1 overflow-y-auto pr-8 pb-8">
           <motion.div
             key={tab}
@@ -177,10 +177,11 @@ export function SettingsView() {
         <Col><RulesSettings /></Col>
         <Col><TemplateSettings /></Col>
         </>)}
+
+        {tab === "about" && <Col><About version={info?.version} /></Col>}
           </motion.div>
         </div>
       </div>
-      <About version={info?.version} />
     </div>
   );
 }
@@ -193,13 +194,14 @@ function Col({ children }: { children: ReactNode }) {
   return <div className="flex min-w-0 flex-col gap-5">{children}</div>;
 }
 
-type SettingsTab = "workspace" | "appearance" | "notices" | "automation";
+type SettingsTab = "workspace" | "appearance" | "notices" | "automation" | "about";
 
 const TABS: { id: SettingsTab; label: () => string; icon: ReactNode }[] = [
   { id: "workspace", label: () => tr("Workspace"), icon: <FolderOpen size={15} /> },
   { id: "appearance", label: () => tr("Appearance"), icon: <Palette size={15} /> },
   { id: "notices", label: () => tr("Notices"), icon: <Bell size={15} /> },
   { id: "automation", label: () => tr("Automation"), icon: <Workflow size={15} /> },
+  { id: "about", label: () => tr("About"), icon: <Info size={15} /> },
 ];
 
 /** The tab open last; Settings opens on it again while the program runs. */
@@ -231,36 +233,34 @@ function SettingsTabs({ value, onChange }: { value: SettingsTab; onChange: (t: S
   );
 }
 
-/** Who made the program, its links and terms: a strip under every settings tab. */
+/** Who made the program, its links and terms: the panel of the About tab. */
 function About({ version }: { version?: string }) {
   const [licenses, setLicenses] = useState(false);
   const link = "text-accent hover:underline";
   return (
-    <footer className="shrink-0 space-y-0.5 border-t border-line-soft px-8 py-3 text-xs text-muted">
-      <div className="flex flex-wrap items-baseline gap-x-2">
-        <span className="text-text">GH Finishline Tracker{version ? ` ${version}` : ""}</span>
-        <span className="text-faint">·</span>
-        <span>
+    <Panel title={<span className="flex items-center gap-2"><Info size={14} className="text-muted" />{" "}{tr("About")}</span>}>
+      <div className="space-y-2.5 px-5 pb-5 text-sm text-muted">
+        <p className="display text-base font-semibold text-text">GH Finishline Tracker{version ? ` ${version}` : ""}</p>
+        <p>
           {tr("Made by")}{" "}
           <button className={link} data-tip={AUTHOR_URL} onClick={() => openUrl(AUTHOR_URL).catch(() => undefined)}>
             {AUTHOR}
           </button>
-        </span>
-        <span className="text-faint">·</span>
-        <span>
+        </p>
+        <p>
           {tx("New versions and source code: {link}. Links open in your browser.", { link: <button className={link} data-tip={REPO_URL} onClick={() => openUrl(REPO_URL).catch(() => undefined)}>
             {REPO_URL.replace("https://", "")}
           </button> })}
-        </span>
-        <span className="ml-auto text-faint">{tx("© 2026 {author}. All rights reserved.", { author: AUTHOR })}</span>
+        </p>
+        <p>
+          {tx("The program is provided as is, without warranty of any kind, as far as the law allows. Keep backups of your workspace. {link} shows the full terms and the licenses of the components the program includes.", { link: <button className={link} onClick={() => setLicenses(true)}>
+            {tr("Licenses")}
+          </button> })}
+        </p>
+        <p className="text-xs text-faint">{tx("© 2026 {author}. All rights reserved.", { author: AUTHOR })}</p>
       </div>
-      <p className="text-faint">
-        {tx("The program is provided as is, without warranty of any kind, as far as the law allows. Keep backups of your workspace. {link} shows the full terms and the licenses of the components the program includes.", { link: <button className={link} onClick={() => setLicenses(true)}>
-          {tr("Licenses")}
-        </button> })}
-      </p>
       <Licenses open={licenses} onClose={() => setLicenses(false)} version={version} />
-    </footer>
+    </Panel>
   );
 }
 
