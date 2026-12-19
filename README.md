@@ -56,6 +56,16 @@ read.
   <img src="assets/agent.gif" width="900" alt="Agent calls appear in live activity, then the new tasks show up on the board">
 </p>
 
+### Several agents at once, without stepping on each other
+
+Run several agents or subagents on one workspace. Each asks for the next ready task and claims
+it, so no two work on the same card; another agent cannot change a task it does not hold. Finished
+work goes to Review for you to check, and every call is written to the agent logs of the day.
+
+<p align="center">
+  <img src="assets/agents.gif" width="900" alt="Claude, Codex and Cursor each take a task, move it to In progress and then to Review, and their calls appear in live activity">
+</p>
+
 ### Everything one shortcut away
 
 Press <kbd>Ctrl</kbd> <kbd>K</kbd> to find a project, task or document, or to run a command.
