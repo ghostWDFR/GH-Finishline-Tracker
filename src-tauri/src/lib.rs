@@ -37,6 +37,14 @@ const REMINDERS_EVERY: Duration = Duration::from_secs(60 * 60);
 const RULES_EVERY: Duration = Duration::from_secs(5 * 60);
 
 pub fn run_app() {
+    // WebKitGTK draws through DMA-BUF by default. In virtual machines without 3D acceleration and
+    // with some graphics drivers that path fails, and the window stays blank or the program quits
+    // at start. The plain path works everywhere and is fast enough for this interface. A value the
+    // user set in the environment is kept.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    }
     // Before the state loads settings: pick up settings from the v0.1.0 data folder.
     settings::migrate_legacy();
     // Leftovers of an installed update: the previous program file and the downloaded archive.

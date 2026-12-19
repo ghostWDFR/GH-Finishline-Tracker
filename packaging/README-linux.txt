@@ -21,6 +21,18 @@ No installer, no account, works offline.
 - "Keep running in the tray" (Settings) needs a system tray and the library
   libayatana-appindicator3 (package "libayatana-appindicator3-1" on Debian and
   Ubuntu, "libayatana-appindicator-gtk3" on Fedora).
+- Runs on 64-bit x86 distributions with glibc 2.35 or newer and WebKitGTK 4.1:
+  Ubuntu 22.04 and newer, Debian 12 and newer, Fedora 36 and newer, Linux Mint 21
+  and newer, Arch Linux and others.
+
+If the program does not start, run it from a terminal to see why:
+  ./gh-finishline-tracker
+- "libwebkit2gtk-4.1.so.0: cannot open shared object file": install WebKitGTK 4.1
+  (on Fedora: sudo dnf install webkit2gtk4.1; on Debian and Ubuntu:
+  sudo apt install libwebkit2gtk-4.1-0).
+- A blank window or errors about EGL, GBM or the GPU, often in a virtual
+  machine: try  WEBKIT_DISABLE_COMPOSITING_MODE=1 ./gh-finishline-tracker
+  or switch on 3D acceleration for the virtual machine.
 
 "Open terminal" starts the first terminal it finds. To choose one, set the
 TERMINAL environment variable to its command.
