@@ -239,6 +239,16 @@ Found a bug? [Open an issue](https://github.com/ghostWDFR/GH-Finishline-Tracker/
 does not get lost in chat. If the program helps you, you can
 [support it on itch.io](https://ghostwdfr.itch.io/gh-finishline-tracker).
 
+## Star History
+
+<a href="https://www.star-history.com/?repos=ghostwdfr%2Fgh-finishline-tracker&type=date&legend=top-left">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=ghostwdfr/gh-finishline-tracker&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=ghostwdfr/gh-finishline-tracker&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=ghostwdfr/gh-finishline-tracker&type=date&legend=top-left" />
+ </picture>
+</a>
+
 ## License
 
 The source code is published so that you can check what the app does. It is source-available,
