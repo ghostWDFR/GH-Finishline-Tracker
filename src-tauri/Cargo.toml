@@ -34,7 +34,7 @@ hex = "0.4"
 regex = "1"
 walkdir = "2"
 ignore = "0.4"
-notify-debouncer-mini = "0.7"
+notify = "8"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "io-std", "io-util", "time"] }
 axum = "0.8"
 parking_lot = "0.12"
@@ -46,6 +46,10 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 tar = { version = "0.4", default-features = false }
 flate2 = "1"
 tauri-plugin-global-shortcut = "2"
+
+# Linux: the program's own drmWaitVBlank for WebKitGTK on drivers without it (vblank.rs).
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 tempfile = "3"

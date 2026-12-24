@@ -7,19 +7,39 @@ use crate::i18n::Lang;
 use crate::settings::{self, Settings};
 use crate::workspace::Workspace;
 use anyhow::{anyhow, Result};
-use notify_debouncer_mini::{new_debouncer, notify::RecursiveMode, DebounceEventResult, Debouncer};
+use notify::event::{AccessKind, AccessMode, EventKind, MetadataKind, ModifyKind};
+use notify::{RecursiveMode, Watcher as _};
 use parking_lot::{Mutex, RwLock};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
 pub const EV_CHANGED: &str = "workspace://changed";
 pub const EV_ACTIVITY: &str = "mcp://activity";
 
-type Watcher = Debouncer<notify_debouncer_mini::notify::RecommendedWatcher>;
+type Watcher = notify::RecommendedWatcher;
+
+/// Changes are passed on once the folder has been quiet this long…
+const WATCH_QUIET: Duration = Duration::from_millis(250);
+/// …or after this long at most, so a stream of changes does not hold them back for ever.
+const WATCH_LONGEST: Duration = Duration::from_secs(1);
+
+/// Whether a file system event can mean that a file changed. Reading a file is not a change: on
+/// Linux the watcher hears every open and close, and the scan that follows a change opens every
+/// record, so counting reads would make the program scan the workspace again and again.
+fn is_change(kind: &EventKind) -> bool {
+    match kind {
+        // Closing a file that was written to ends a change.
+        EventKind::Access(AccessKind::Close(AccessMode::Write)) => true,
+        EventKind::Access(_) => false,
+        EventKind::Modify(ModifyKind::Metadata(MetadataKind::AccessTime)) => false,
+        _ => true,
+    }
+}
 
 pub struct AppState {
     pub settings: RwLock<Settings>,
@@ -91,40 +111,74 @@ impl AppState {
 
     fn watch(self: &Arc<Self>, ws: Arc<Workspace>) {
         *self.watcher.lock() = None;
-        let me = Arc::downgrade(self);
-        let ws2 = ws.clone();
-        let deb = new_debouncer(Duration::from_millis(250), move |res: DebounceEventResult| {
-            let Some(state) = me.upgrade() else { return };
-            let Ok(events) = res else { return };
-            let mut paths: Vec<String> = Vec::new();
-            for ev in events {
-                let p = &ev.path;
-                let s = p.to_string_lossy();
-                let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                if s.contains("\\.git\\") || s.contains("/.git/") || name.starts_with(crate::fsutil::TMP_PREFIX) {
-                    continue;
+        let (tx, rx) = mpsc::channel::<PathBuf>();
+        let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+            let Ok(ev) = res else { return };
+            if is_change(&ev.kind) {
+                for p in ev.paths {
+                    let _ = tx.send(p);
                 }
-                let relevant = name.to_lowercase().ends_with(".md") || p.extension().is_none();
-                if !relevant || ws2.was_self_write(p) {
-                    continue;
-                }
-                paths.push(crate::fsutil::display(p.strip_prefix(&ws2.root).unwrap_or(p)));
-            }
-            if !paths.is_empty() {
-                paths.sort();
-                paths.dedup();
-                state.emit(EV_CHANGED, json!({"paths": paths, "source": "external"}));
-                state.sync_statuses(true);
             }
         });
-        match deb {
-            Ok(mut d) => {
-                if let Err(e) = d.watcher().watch(&ws.root, RecursiveMode::Recursive) {
-                    eprintln!("watch failed: {e}");
+        let mut watcher = match watcher {
+            Ok(w) => w,
+            Err(e) => return eprintln!("watcher failed: {e}"),
+        };
+        if let Err(e) = watcher.watch(&ws.root, RecursiveMode::Recursive) {
+            eprintln!("watch failed: {e}");
+        }
+        // The thread ends when the watcher is dropped: that closes the channel.
+        let me = Arc::downgrade(self);
+        std::thread::spawn(move || {
+            while let Ok(first) = rx.recv() {
+                let mut batch = vec![first];
+                let start = Instant::now();
+                let mut closed = false;
+                while start.elapsed() < WATCH_LONGEST {
+                    match rx.recv_timeout(WATCH_QUIET) {
+                        Ok(p) => batch.push(p),
+                        Err(RecvTimeoutError::Timeout) => break,
+                        Err(RecvTimeoutError::Disconnected) => {
+                            closed = true;
+                            break;
+                        }
+                    }
                 }
-                *self.watcher.lock() = Some(d);
+                let Some(state) = me.upgrade() else { return };
+                state.changed_on_disk(&ws, batch);
+                if closed {
+                    return;
+                }
             }
-            Err(e) => eprintln!("watcher failed: {e}"),
+        });
+        *self.watcher.lock() = Some(watcher);
+    }
+
+    /// Files of the workspace changed by another program: the window reloads, and a task moved
+    /// into Review gets a notice.
+    fn changed_on_disk(&self, ws: &Workspace, batch: Vec<PathBuf>) {
+        // The workspace was closed meanwhile.
+        if !self.workspace.read().as_ref().is_some_and(|open| open.root == ws.root) {
+            return;
+        }
+        let mut paths: Vec<String> = Vec::new();
+        for p in &batch {
+            let s = p.to_string_lossy();
+            let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            if s.contains("\\.git\\") || s.contains("/.git/") || name.starts_with(crate::fsutil::TMP_PREFIX) {
+                continue;
+            }
+            let relevant = name.to_lowercase().ends_with(".md") || p.extension().is_none();
+            if !relevant || ws.was_self_write(p) {
+                continue;
+            }
+            paths.push(crate::fsutil::display(p.strip_prefix(&ws.root).unwrap_or(p)));
+        }
+        if !paths.is_empty() {
+            paths.sort();
+            paths.dedup();
+            self.emit(EV_CHANGED, json!({"paths": paths, "source": "external"}));
+            self.sync_statuses(true);
         }
     }
 
@@ -396,5 +450,19 @@ mod tests {
         // A reload with nothing changed: no second notice.
         let snap = ws.scan();
         assert!(moved_into_review(&seen, &snap.records).0.is_empty());
+    }
+
+    #[test]
+    fn reading_a_file_is_not_a_change() {
+        use notify::event::{CreateKind, DataChange, RemoveKind, RenameMode};
+        assert!(!is_change(&EventKind::Access(AccessKind::Open(AccessMode::Any))));
+        assert!(!is_change(&EventKind::Access(AccessKind::Close(AccessMode::Read))));
+        assert!(!is_change(&EventKind::Modify(ModifyKind::Metadata(MetadataKind::AccessTime))));
+        assert!(is_change(&EventKind::Access(AccessKind::Close(AccessMode::Write))));
+        assert!(is_change(&EventKind::Create(CreateKind::File)));
+        assert!(is_change(&EventKind::Modify(ModifyKind::Data(DataChange::Any))));
+        assert!(is_change(&EventKind::Modify(ModifyKind::Name(RenameMode::Both))));
+        assert!(is_change(&EventKind::Remove(RemoveKind::File)));
+        assert!(is_change(&EventKind::Any));
     }
 }

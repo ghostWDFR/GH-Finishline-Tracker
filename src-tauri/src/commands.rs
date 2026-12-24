@@ -27,7 +27,7 @@ pub fn app_info(state: S) -> Value {
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn inspect_folder(path: String) -> Value {
     let p = PathBuf::from(&path);
     let exists = p.is_dir();
@@ -37,7 +37,7 @@ pub fn inspect_folder(path: String) -> Value {
     json!({"exists": exists, "is_workspace": is_ws, "empty": entries == 0, "looks_like_obsidian_tracker": looks_obsidian})
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn open_workspace(state: S, path: String, create: bool, name: Option<String>) -> R<Snapshot> {
     let p = PathBuf::from(&path);
     if create {
@@ -54,14 +54,14 @@ pub fn open_workspace(state: S, path: String, create: bool, name: Option<String>
     Ok(ws.scan())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn close_workspace(state: S) -> R<()> {
     *state.workspace.write() = None;
     state.settings.write().workspace = None;
     state.save_settings().map_err(err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn snapshot(state: S) -> R<Snapshot> {
     Ok(state.ws().map_err(err)?.scan())
 }
@@ -71,7 +71,7 @@ pub fn get_schema() -> Value {
     schema::reference()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn create_record(state: S, kind: String, fields: Map<String, Value>, body: Option<String>) -> R<Record> {
     let ws = state.ws().map_err(err)?;
     let r = ws.create(&kind, fields, body.as_deref().unwrap_or("")).map_err(err)?;
@@ -108,7 +108,7 @@ pub async fn import_apply(state: S<'_>, archive: String, folder: String, replace
 
 /// The project template (`_Templates/Project tasks.md`): where it is, whether it exists and the
 /// tasks a new project gets from it.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn template_info(state: S) -> R<Value> {
     let ws = state.ws().map_err(err)?;
     let path = ws.root.join(crate::workspace::TEMPLATE_FILE);
@@ -117,7 +117,7 @@ pub fn template_info(state: S) -> R<Value> {
 }
 
 /// Writes a project template with an example, unless one exists.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn template_create(state: S) -> R<Value> {
     let ws = state.ws().map_err(err)?;
     let path = ws.root.join(crate::workspace::TEMPLATE_FILE);
@@ -129,7 +129,7 @@ pub fn template_create(state: S) -> R<Value> {
     template_info(state)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn update_record(state: S, id: String, changes: Map<String, Value>, body: Option<String>, base_hash: Option<String>) -> R<Record> {
     let r = state.ws().map_err(err)?.update(&id, changes, body.as_deref(), base_hash.as_deref()).map_err(err)?;
     // The owner's own change: remembered without a notice.
@@ -137,48 +137,48 @@ pub fn update_record(state: S, id: String, changes: Map<String, Value>, body: Op
     Ok(r)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn move_task(state: S, id: String, project: Option<String>) -> R<Record> {
     let p = project.filter(|s| !s.is_empty());
     state.ws().map_err(err)?.move_task(&id, p.as_deref()).map_err(err)
 }
 
 /// Move a group's folder to another board column, with the tasks it holds there.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn move_group(state: S, id: String, from: String, to: String) -> R<Vec<String>> {
     let moved = state.ws().map_err(err)?.move_group(&id, &from, &to).map_err(err)?;
     state.sync_statuses(false);
     Ok(moved)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_record(state: S, id: String) -> R<String> {
     state.ws().map_err(err)?.delete(&id).map_err(err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn repair_workspace(state: S) -> R<Vec<String>> {
     state.ws().map_err(err)?.repair().map_err(err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn update_workspace_config(state: S, changes: Map<String, Value>) -> R<()> {
     state.ws().map_err(err)?.update_config(changes).map_err(err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn search(state: S, query: String) -> R<Vec<Value>> {
     Ok(state.ws().map_err(err)?.search(&query, None, 40))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn subscription_summary(state: S) -> R<Value> {
     let snap = state.ws().map_err(err)?.scan();
     Ok(finance::summary(&snap.records, &snap.config))
 }
 
 /// What was paid for subscriptions between two dates (YYYY-MM-DD, inclusive).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn subscription_spending(state: S, from: String, to: String) -> R<Value> {
     let (from, to) = finance::parse_range(&from, &to).map_err(err)?;
     let snap = state.ws().map_err(err)?.scan();
@@ -186,7 +186,7 @@ pub fn subscription_spending(state: S, from: String, to: String) -> R<Value> {
 }
 
 /// Money received between two dates (YYYY-MM-DD, inclusive).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn income_summary(state: S, from: String, to: String) -> R<Value> {
     let (from, to) = finance::parse_range(&from, &to).map_err(err)?;
     let snap = state.ws().map_err(err)?.scan();
@@ -194,7 +194,7 @@ pub fn income_summary(state: S, from: String, to: String) -> R<Value> {
 }
 
 /// One-off payments made between two dates (YYYY-MM-DD, inclusive).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn expense_summary(state: S, from: String, to: String) -> R<Value> {
     let (from, to) = finance::parse_range(&from, &to).map_err(err)?;
     let snap = state.ws().map_err(err)?.scan();
@@ -204,7 +204,7 @@ pub fn expense_summary(state: S, from: String, to: String) -> R<Value> {
 // ---------------------------------------------------------------- repositories (owner UI)
 
 /// Give a linked repository its own display name (an empty name removes it).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn rename_repository(state: S, project: String, path: String, name: Option<String>) -> R<Record> {
     state.ws().map_err(err)?.rename_repository(&project, &path, name.as_deref()).map_err(err)
 }
@@ -268,7 +268,7 @@ pub async fn repo_docs(path: String) -> R<Vec<String>> {
     tauri::async_runtime::spawn_blocking(move || repo::doc_files(Path::new(&path)).map_err(err)).await.map_err(err)?
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn repo_read_doc(path: String, rel: String) -> R<String> {
     let p = repo::resolve(Path::new(&path), &rel).map_err(err)?;
     let bytes = std::fs::read(&p).map_err(err)?;
@@ -278,7 +278,7 @@ pub fn repo_read_doc(path: String, rel: String) -> R<String> {
     Ok(String::from_utf8_lossy(&bytes).to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_repo_access(state: S, path: String, allowed: bool) -> R<Vec<String>> {
     let n = crate::mcp::tools::norm_repo(&path);
     {
@@ -292,7 +292,7 @@ pub fn set_repo_access(state: S, path: String, allowed: bool) -> R<Vec<String>> 
     Ok(state.settings.read().approved_repos.clone())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn path_info(path: String) -> Value {
     let p = Path::new(&path);
     json!({"exists": p.is_dir(), "is_repo": p.is_dir() && git::is_repo(p)})
@@ -333,13 +333,13 @@ pub fn mcp_activity(state: S) -> Value {
 }
 
 /// The days of the workspace's agent log, newest first (`agent_log.rs`).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn agent_log_days(state: S) -> R<Vec<crate::agent_log::Day>> {
     crate::agent_log::days(&state.ws().map_err(err)?.root).map_err(err)
 }
 
 /// The agent log of one day (`YYYY-MM-DD`), oldest call first.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn agent_log_day(state: S, date: String) -> R<Vec<crate::agent_log::Entry>> {
     crate::agent_log::read_day(&state.ws().map_err(err)?.root, &date).map_err(err)
 }
@@ -419,7 +419,7 @@ pub fn save_preferences(app: AppHandle, state: S, theme: Option<String>, languag
 
 /// The "if - then" rules of the workspace (`Rules.md`): every known rule with whether it is on,
 /// and the entries of the file that name no known rule.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn rules_get(state: S) -> R<Value> {
     let ws = state.ws().map_err(err)?;
     let (rules, unknown) = crate::rules::read(&ws);
@@ -541,14 +541,14 @@ pub fn notice_open(app: AppHandle, state: S, id: u64) {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn open_in_editor(state: S, path: String) -> R<()> {
     let editor = state.settings.read().editor_command.clone();
     let (program, args) = editor_invocation(&editor, &path, cfg!(windows));
     spawn_detached(&program, &args, None).map_err(|e| format!("{e}. Check the editor command in Settings."))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn open_terminal(path: String) -> R<()> {
     let os = std::env::consts::OS;
     let preferred = std::env::var("TERMINAL").ok();
@@ -618,7 +618,7 @@ fn spawn_detached(cmd: &str, args: &[String], cwd: Option<&str>) -> R<()> {
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn import_obsidian(state: S, source: String, share_repos: bool) -> R<importer::ImportResult> {
     let ws = state.ws().map_err(err)?;
     let res = importer::import_obsidian(&ws, Path::new(&source)).map_err(err)?;

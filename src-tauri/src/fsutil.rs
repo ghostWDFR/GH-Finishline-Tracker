@@ -112,6 +112,11 @@ pub fn unique_path(dir: &Path, stem: &str, ext: &str) -> PathBuf {
 /// Lexically normalize a relative path and reject anything that escapes its root.
 pub fn clean_relative(rel: &str) -> Result<PathBuf> {
     let rel = rel.replace('\\', "/");
+    // A drive letter ("C:/…") is absolute on Windows. Other systems take it for a folder name,
+    // but the same workspace is opened on Windows too: refuse it everywhere.
+    if rel.as_bytes().get(1) == Some(&b':') && rel.as_bytes()[0].is_ascii_alphabetic() {
+        return Err(anyhow!("absolute paths are not allowed here: {rel}"));
+    }
     let p = Path::new(&rel);
     let mut out = PathBuf::new();
     for c in p.components() {

@@ -9,7 +9,7 @@ The full license texts are in [rust-crates.txt](rust-crates.txt) and
 The list covers the Windows and the Linux build together, so some components are used by
 only one of them. It is generated from the lock files; do not edit it by hand.
 
-## Rust crates (338)
+## Rust crates (336)
 
 | Component | Version | License |
 |---|---|---|
@@ -187,7 +187,6 @@ only one of them. It is generated from the lock files; do not edit it by hand.
 | [muda](https://github.com/tauri-apps/muda) | 0.22.2 | Apache-2.0 OR MIT |
 | [new_debug_unreachable](https://github.com/mbrubeck/rust-debug-unreachable) | 1.0.6 | MIT |
 | [notify](https://github.com/notify-rs/notify) | 8.2.2 | CC0-1.0 |
-| [notify-debouncer-mini](https://github.com/notify-rs/notify) | 0.7.0 | MIT OR Apache-2.0 |
 | [notify-types](https://github.com/notify-rs/notify) | 2.3.1 | MIT OR Apache-2.0 |
 | [num-conv](https://github.com/jhpratt/num-conv) | 0.2.2 | MIT OR Apache-2.0 |
 | [num-traits](https://github.com/rust-num/num-traits) | 0.2.19 | MIT OR Apache-2.0 |
@@ -270,7 +269,6 @@ only one of them. It is generated from the lock files; do not edit it by hand.
 | [tauri-runtime](https://github.com/tauri-apps/tauri) | 2.13.0 | Apache-2.0 OR MIT |
 | [tauri-runtime-wry](https://github.com/tauri-apps/tauri) | 2.13.0 | Apache-2.0 OR MIT |
 | [tauri-utils](https://github.com/tauri-apps/tauri) | 2.11.0 | Apache-2.0 OR MIT |
-| [tempfile](https://github.com/Stebalien/tempfile) | 3.27.0 | MIT OR Apache-2.0 |
 | [tendril](https://github.com/servo/html5ever) | 0.5.1 | MIT OR Apache-2.0 |
 | [thiserror](https://github.com/dtolnay/thiserror) | 2.0.21 | MIT OR Apache-2.0 |
 | [time](https://github.com/time-rs/time) | 0.3.55 | MIT OR Apache-2.0 |

@@ -22,6 +22,8 @@ pub mod settings;
 pub mod state;
 pub mod tray;
 pub mod update;
+#[cfg(target_os = "linux")]
+pub mod vblank;
 pub mod workspace;
 
 use std::path::PathBuf;
