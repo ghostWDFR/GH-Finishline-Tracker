@@ -389,7 +389,7 @@ function TransferSettings() {
     <Panel title={<span className="flex items-center gap-2"><Archive size={14} className="text-muted" />{" "}{tr("Export and import")}</span>}>
       <div className="space-y-3 px-5 pb-5">
         <p className="text-sm text-muted">{tr("One archive with the whole workspace, to move it to another computer or keep a copy. The program's own settings, the access token and the repositories open to agents are not in it.")}</p>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <ExportButton />
           <ImportButton />
         </div>
@@ -431,7 +431,7 @@ function TemplateSettings() {
         ) : (
           <p className="text-sm text-faint">{tr("There is no template: new projects start empty.")}</p>
         )}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {info.exists ? (
             <Button size="sm" variant="ghost" onClick={open}>
               {tr("Edit the template")}
@@ -726,7 +726,7 @@ function GitSync() {
                 {tr("Commit all")}
               </Button>
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <Button disabled={!!busy || !status.remote} onClick={() => run("pull")}>
                 {busy === "pull" ? <Spinner /> : null}{" "}{tr("Pull")}
               </Button>
