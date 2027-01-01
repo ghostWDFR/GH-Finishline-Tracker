@@ -1,10 +1,10 @@
 //! Texts the core itself shows to the owner: the tray menu and the notices. Everything else in
-//! the interface is translated in `src/lib/i18n.ts`.
+//! the interface is translated in `ui/tr.rs`.
 //!
 //! What agents read (MCP, the command line, the rules in a workspace) is always English, and so
 //! are error messages: the interface, agents and the command line share them.
 
-/// Ids of the languages of the interface; the same list is in `src/lib/i18n.ts`.
+/// Ids of the languages of the interface; the same list is in `ui/tr.rs`.
 pub const LANGUAGES: [&str; 5] = ["en", "ru", "de", "fr", "es"];
 
 #[derive(Debug, Clone, Copy, PartialEq)]

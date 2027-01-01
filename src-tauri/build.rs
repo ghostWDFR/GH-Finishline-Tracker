@@ -1,8 +1,11 @@
 fn main() {
-    // Linux: export the program's own `drmWaitVBlank` (src/vblank.rs) so that WebKitGTK, which
-    // looks the function up when it is loaded, uses it instead of the one in libdrm.
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
-        println!("cargo:rustc-link-arg-bins=-Wl,--export-dynamic-symbol=drmWaitVBlank");
+    // Windows: the icon and the version shown by Explorer.
+    #[cfg(windows)]
+    {
+        let mut res = winresource::WindowsResource::new();
+        res.set_icon("icons/icon.ico").set("ProductName", "GH Finishline Tracker").set("FileDescription", "GH Finishline Tracker");
+        if let Err(e) = res.compile() {
+            println!("cargo:warning=no icon in the program file: {e}");
+        }
     }
-    tauri_build::build()
 }

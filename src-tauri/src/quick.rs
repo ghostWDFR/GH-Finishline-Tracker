@@ -2,92 +2,90 @@
 //! chooses in Settings ("fix the export !high @my-game tomorrow"). Off until a hotkey is chosen:
 //! a program that listens to keys while it is not in front must be asked for.
 //!
-//! The window is made on the first press and then only hidden and shown again, so it appears at
-//! once. It uses the same private webview folder as the main window (never the user profile).
+//! This module holds the hotkey; the window is `ui::quick`.
 
+use crate::desk::Desk;
+use crate::state::AppState;
 use anyhow::{anyhow, Result};
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
-use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+use global_hotkey::hotkey::HotKey;
+use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
+use std::cell::RefCell;
+use std::sync::Arc;
 
-/// Label of the quick entry window.
-pub const WINDOW: &str = "quick";
-/// Sent to the window each time it is shown: it clears the line and takes the focus.
-pub const EV_SHOW: &str = "quick://show";
-/// Size of the window in points. `QuickEntryWindow.tsx` fills it.
-const WIDTH: f64 = 620.0;
-const HEIGHT: f64 = 124.0;
-
-/// The plugin, with what a press of the hotkey does.
-pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
-    tauri_plugin_global_shortcut::Builder::new()
-        .with_handler(|app, _shortcut, event| {
-            if event.state == ShortcutState::Pressed {
-                if let Err(e) = toggle(app) {
-                    eprintln!("quick entry: {e}");
-                }
-            }
-        })
-        .build()
+thread_local! {
+    /// The manager and the hotkey it holds. Lives on one thread (see `on_thread`).
+    static KEYS: RefCell<Option<(GlobalHotKeyManager, Option<HotKey>)>> = const { RefCell::new(None) };
 }
 
 /// Listens to `shortcut` from now on, instead of the hotkey before; an empty one listens to none.
 /// A hotkey the system or another program already holds is refused with a message that says so.
-pub fn apply(app: &AppHandle, shortcut: &str) -> Result<()> {
-    let keys = app.global_shortcut();
-    keys.unregister_all().map_err(|e| anyhow!("{e}"))?;
-    let shortcut = shortcut.trim();
-    if shortcut.is_empty() {
-        return Ok(());
-    }
-    keys.register(shortcut).map_err(|e| anyhow!("the hotkey {shortcut} cannot be used: {e}. Another program may already use it; choose another one."))
+pub fn apply(state: &Arc<AppState>, shortcut: &str) -> Result<()> {
+    let shortcut = shortcut.trim().to_string();
+    let desk = state.desk.clone();
+    on_thread(move || listen(desk, &shortcut))
 }
 
-/// Shows the window in the middle of the screen, or hides it when it is in front already.
-pub fn toggle(app: &AppHandle) -> Result<()> {
-    if let Some(w) = app.get_webview_window(WINDOW) {
-        if w.is_visible()? && w.is_focused()? {
-            w.hide()?;
+fn listen(desk: Arc<Desk>, shortcut: &str) -> Result<()> {
+    KEYS.with(|keys| {
+        let mut keys = keys.borrow_mut();
+        if keys.is_none() {
+            if shortcut.is_empty() {
+                return Ok(());
+            }
+            let manager = GlobalHotKeyManager::new().map_err(|e| anyhow!("this system gives the program no global hotkeys: {e}"))?;
+            GlobalHotKeyEvent::set_event_handler(Some(move |e: GlobalHotKeyEvent| {
+                if e.state() == HotKeyState::Pressed {
+                    desk.quick_entry();
+                }
+            }));
+            *keys = Some((manager, None));
+        }
+        let Some((manager, held)) = keys.as_mut() else { return Ok(()) };
+        if let Some(old) = held.take() {
+            manager.unregister(old).map_err(|e| anyhow!("{e}"))?;
+        }
+        if shortcut.is_empty() {
             return Ok(());
         }
-        w.center()?;
-        w.show()?;
-        w.set_focus()?;
-        w.emit(EV_SHOW, ())?;
-        return Ok(());
-    }
-    WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::App("index.html".into()))
-        .title("GH Finishline Tracker")
-        .inner_size(WIDTH, HEIGHT)
-        .center()
-        .decorations(false)
-        .resizable(false)
-        .shadow(true)
-        .always_on_top(true)
-        .skip_taskbar(true)
-        .focused(true)
-        .data_directory(crate::settings::webview_dir())
-        .incognito(true)
-        .build()?;
-    Ok(())
+        let refuse = |e: String| anyhow!("the hotkey {shortcut} cannot be used: {e}. Another program may already use it; choose another one.");
+        let key: HotKey = shortcut.parse().map_err(|e| refuse(format!("{e}")))?;
+        manager.register(key).map_err(|e| refuse(e.to_string()))?;
+        *held = Some(key);
+        Ok(())
+    })
 }
 
-/// Hides the window (Escape, a task added, the window left).
-pub fn hide(app: &AppHandle) -> Result<()> {
-    if let Some(w) = app.get_webview_window(WINDOW) {
-        w.hide()?;
-    }
-    Ok(())
+/// The manager must stay on the thread that made it; on Windows that thread needs a message loop.
+#[cfg(windows)]
+fn on_thread(f: impl FnOnce() -> Result<()> + Send + 'static) -> Result<()> {
+    crate::win_loop::run(f)
+}
+
+#[cfg(not(windows))]
+fn on_thread(f: impl FnOnce() -> Result<()> + Send + 'static) -> Result<()> {
+    use std::sync::mpsc::{channel, Sender};
+    use std::sync::OnceLock;
+    type Job = Box<dyn FnOnce() + Send>;
+    static THREAD: OnceLock<parking_lot::Mutex<Sender<Job>>> = OnceLock::new();
+    let jobs = THREAD.get_or_init(|| {
+        let (tx, rx) = channel::<Job>();
+        std::thread::spawn(move || rx.into_iter().for_each(|job| job()));
+        parking_lot::Mutex::new(tx)
+    });
+    let (tx, rx) = channel();
+    let _ = jobs.lock().send(Box::new(move || drop(tx.send(f()))));
+    rx.recv().unwrap_or_else(|_| Err(anyhow!("the hotkeys have stopped working; restart the program")))
 }
 
 #[cfg(test)]
 mod tests {
-    use tauri_plugin_global_shortcut::Shortcut;
+    use global_hotkey::hotkey::HotKey;
 
-    /// Settings record a hotkey with the browser's key codes (`KeyboardEvent.code`).
+    /// Settings record a hotkey with the names of `KeyboardEvent.code`.
     #[test]
     fn hotkeys_recorded_in_settings_are_understood() {
         for keys in ["Ctrl+Alt+Space", "Ctrl+Alt+KeyQ", "Ctrl+Shift+Digit1", "Alt+Super+F5", "Ctrl+Backquote", "Ctrl+Alt+Comma"] {
-            assert!(keys.parse::<Shortcut>().is_ok(), "{keys}");
+            assert!(keys.parse::<HotKey>().is_ok(), "{keys}");
         }
     }
 }

@@ -58,10 +58,18 @@ pub struct Snapshot {
     pub scanned_at: String,
 }
 
+/// A record kept in memory with the time of change and the size of its file.
+struct ReadFile {
+    stamp: (std::time::SystemTime, u64),
+    record: Record,
+}
+
 pub struct Workspace {
     pub root: PathBuf,
     write_lock: Mutex<()>,
     recent_writes: Mutex<HashMap<PathBuf, Instant>>,
+    /// Records as they were last read, by file (`read_unchanged`).
+    read_files: Mutex<HashMap<PathBuf, ReadFile>>,
 }
 
 /// The lock file of the workspace (see `Workspace::write_guard`). Its name starts with the prefix
@@ -82,7 +90,7 @@ impl Workspace {
         if !root.is_dir() {
             bail!("not a folder: {}", root.display());
         }
-        Ok(Self { root, write_lock: Mutex::new(()), recent_writes: Mutex::new(HashMap::new()) })
+        Ok(Self { root, write_lock: Mutex::new(()), recent_writes: Mutex::new(HashMap::new()), read_files: Mutex::new(HashMap::new()) })
     }
 
     /// Held for the whole read → change → write of one change. The mutex keeps the threads of
@@ -160,6 +168,7 @@ impl Workspace {
 
     fn write_raw(&self, path: &Path, bytes: &[u8]) -> Result<()> {
         self.recent_writes.lock().insert(fsutil::strip_verbatim(path), Instant::now());
+        self.read_files.lock().remove(path);
         atomic_write(path, bytes)
     }
 
@@ -175,6 +184,7 @@ impl Workspace {
     pub fn scan(&self) -> Snapshot {
         let mut records = Vec::new();
         let mut issues = Vec::new();
+        let mut seen_files: HashSet<PathBuf> = HashSet::new();
         let walker = walkdir::WalkDir::new(&self.root).follow_links(false).into_iter().filter_entry(|e| {
             let name = e.file_name().to_string_lossy();
             if e.depth() == 0 {
@@ -198,11 +208,13 @@ impl Workspace {
             if self.rel(p).starts_with("Archive/Deleted/") {
                 continue;
             }
-            match self.read_record(p) {
+            seen_files.insert(p.to_path_buf());
+            match self.read_unchanged(p, &entry) {
                 Ok(r) => records.push(r),
                 Err(e) => issues.push(format!("{}: {e}", self.rel(p))),
             }
         }
+        self.read_files.lock().retain(|p, _| seen_files.contains(p));
         // Resolve project ownership by folder.
         let mut folder_to_project: HashMap<String, String> = HashMap::new();
         for r in &records {
@@ -245,6 +257,25 @@ impl Workspace {
         crate::finance::annotate(&mut records, &config);
         records.sort_by(|a, b| a.path.cmp(&b.path));
         Snapshot { root: fsutil::display(&self.root), name, config, records, issues, scanned_at: fsutil::now_iso() }
+    }
+
+    /// The record of a file, read again only when the file is not the one read before (time of
+    /// change and size). A scan follows every change, so without this a workspace with thousands
+    /// of tasks was read and parsed whole for one moved card.
+    fn read_unchanged(&self, p: &Path, entry: &walkdir::DirEntry) -> Result<Record> {
+        let stamp = entry.metadata().ok().and_then(|m| Some((m.modified().ok()?, m.len())));
+        if let (Some(stamp), Some(kept)) = (stamp, self.read_files.lock().get(p)) {
+            if kept.stamp == stamp {
+                return Ok(kept.record.clone());
+            }
+        }
+        let record = self.read_record(p)?;
+        // A file changed a moment ago can change again without a new time on a coarse clock: it
+        // is kept only once it has rested.
+        if let Some(stamp) = stamp.filter(|(t, _)| t.elapsed().is_ok_and(|age| age > Duration::from_secs(2))) {
+            self.read_files.lock().insert(p.to_path_buf(), ReadFile { stamp, record: record.clone() });
+        }
+        Ok(record)
     }
 
     pub fn read_record(&self, p: &Path) -> Result<Record> {
@@ -1496,6 +1527,32 @@ mod tests {
 
     fn obj(v: Value) -> Map<String, Value> {
         v.as_object().unwrap().clone()
+    }
+
+    #[test]
+    fn a_scan_sees_every_change_of_a_file_it_has_kept() {
+        let d = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let ws = Workspace::open(d.path()).unwrap();
+        ws.initialize("T").unwrap();
+        let rec = ws.create("task", json!({"title": "One"}).as_object().unwrap().clone(), "").unwrap();
+        let file = d.path().join(&rec.path);
+        let old = std::time::SystemTime::now() - Duration::from_secs(60);
+        let age = |t| std::fs::File::options().write(true).open(&file).unwrap().set_modified(t).unwrap();
+        age(old);
+        ws.scan();
+        assert_eq!(ws.read_files.lock().len(), 1, "a file at rest is kept");
+        // Another program writes the same number of bytes.
+        let text = std::fs::read_to_string(&file).unwrap().replace("One", "Two");
+        std::fs::write(&file, text).unwrap();
+        assert_eq!(ws.find(&rec.id).unwrap().title(), "Two");
+        age(old + Duration::from_secs(1));
+        assert_eq!(ws.find(&rec.id).unwrap().title(), "Two");
+        // The program itself writes, then the file is gone.
+        ws.update(&rec.id, json!({"title": "Three"}).as_object().unwrap().clone(), None, None).unwrap();
+        assert_eq!(ws.find(&rec.id).unwrap().title(), "Three");
+        std::fs::remove_file(&file).unwrap();
+        assert!(ws.find(&rec.id).is_err());
+        assert!(ws.read_files.lock().is_empty());
     }
 
     #[test]

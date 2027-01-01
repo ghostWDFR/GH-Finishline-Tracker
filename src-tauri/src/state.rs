@@ -1,5 +1,6 @@
-//! Process-wide app state shared by Tauri commands, the file watcher and the MCP server.
+//! Process-wide app state shared by the interface, the file watcher and the MCP server.
 
+use crate::desk::{Desk, UiEvent};
 use crate::mcp::{self, tools::norm_repo, Activity, Host};
 use crate::notice::Notices;
 use crate::reminders;
@@ -13,13 +14,9 @@ use parking_lot::{Mutex, RwLock};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter, Manager};
-
-pub const EV_CHANGED: &str = "workspace://changed";
-pub const EV_ACTIVITY: &str = "mcp://activity";
 
 type Watcher = notify::RecommendedWatcher;
 
@@ -45,7 +42,10 @@ pub struct AppState {
     pub settings: RwLock<Settings>,
     pub workspace: RwLock<Option<Arc<Workspace>>>,
     pub activity: Mutex<VecDeque<Activity>>,
-    pub app: OnceLock<AppHandle>,
+    /// The link to the windows: what they must be told, and which of them are wanted.
+    pub desk: Arc<Desk>,
+    /// Runs the MCP server and the timers.
+    pub rt: tokio::runtime::Runtime,
     pub mcp: Mutex<Option<mcp::http::ServerHandle>>,
     pub mcp_error: Mutex<Option<String>>,
     pub notices: Notices,
@@ -60,7 +60,8 @@ impl AppState {
             settings: RwLock::new(settings::load()),
             workspace: RwLock::new(None),
             activity: Mutex::new(VecDeque::new()),
-            app: OnceLock::new(),
+            desk: Arc::default(),
+            rt: tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("could not start the runtime"),
             mcp: Mutex::new(None),
             mcp_error: Mutex::new(None),
             notices: Notices::default(),
@@ -73,10 +74,9 @@ impl AppState {
         self.workspace.read().clone().ok_or_else(|| anyhow!("no workspace is open"))
     }
 
-    pub fn emit(&self, event: &str, payload: Value) {
-        if let Some(app) = self.app.get() {
-            let _ = app.emit(event, payload);
-        }
+    /// Tells the window. Nothing is kept for a window that is not open: it reads everything when it opens.
+    pub fn emit(&self, event: UiEvent) {
+        self.desk.emit(event);
     }
 
     pub fn save_settings(&self) -> Result<()> {
@@ -161,23 +161,17 @@ impl AppState {
         if !self.workspace.read().as_ref().is_some_and(|open| open.root == ws.root) {
             return;
         }
-        let mut paths: Vec<String> = Vec::new();
-        for p in &batch {
+        let changed = batch.iter().any(|p| {
             let s = p.to_string_lossy();
             let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
             if s.contains("\\.git\\") || s.contains("/.git/") || name.starts_with(crate::fsutil::TMP_PREFIX) {
-                continue;
+                return false;
             }
             let relevant = name.to_lowercase().ends_with(".md") || p.extension().is_none();
-            if !relevant || ws.was_self_write(p) {
-                continue;
-            }
-            paths.push(crate::fsutil::display(p.strip_prefix(&ws.root).unwrap_or(p)));
-        }
-        if !paths.is_empty() {
-            paths.sort();
-            paths.dedup();
-            self.emit(EV_CHANGED, json!({"paths": paths, "source": "external"}));
+            relevant && !ws.was_self_write(p)
+        });
+        if changed {
+            self.emit(UiEvent::Changed("external"));
             self.sync_statuses(true);
         }
     }
@@ -189,9 +183,7 @@ impl AppState {
 
     /// `view` may name one record too: `tasks:<id>` opens that task.
     pub fn notify_to(&self, title: String, text: String, view: Option<String>) {
-        if let Some(app) = self.app.get() {
-            self.notices.push(app, title, text, view);
-        }
+        self.notices.push(&self.desk, title, text, view);
     }
 
     /// Projects of the open workspace whose notices the owner turned off.
@@ -271,7 +263,7 @@ impl AppState {
                 eprintln!("the agent log could not be written: {e}");
             }
         }
-        self.emit(EV_CHANGED, json!({"paths": [], "source": "agent"}));
+        self.emit(UiEvent::Changed("agent"));
         let raised: Vec<_> = done.iter().filter(|a| a.rule == "raise_priority").collect();
         if !raised.is_empty() {
             let (lang, private) = {
@@ -318,7 +310,7 @@ impl AppState {
 
     /// Is the main window in front? What happens there needs no notice.
     fn window_in_front(&self) -> bool {
-        self.app.get().and_then(|app| app.get_webview_window("main")).and_then(|w| w.is_focused().ok()).unwrap_or(false)
+        self.desk.in_front()
     }
 
     pub fn mcp_info(&self) -> Value {
@@ -387,7 +379,6 @@ impl Host for StateHost {
 
     fn record(&self, a: Activity) {
         if let Some(st) = self.0.upgrade() {
-            let payload = serde_json::to_value(&a).unwrap_or(Value::Null);
             let muted_report = st.muted_projects().iter().any(|p| a.summary.split("  ").any(|part| part == format!("project={p}")));
             if a.ok && a.tool == "create_report" && st.settings.read().notify_reports && !muted_report && !st.window_in_front() {
                 let lang = Lang::of(&st.settings.read().language);
@@ -395,16 +386,16 @@ impl Host for StateHost {
             }
             {
                 let mut log = st.activity.lock();
-                log.push_front(a);
+                log.push_front(a.clone());
                 log.truncate(300);
             }
-            st.emit(EV_ACTIVITY, payload);
+            st.emit(UiEvent::Activity(a));
         }
     }
 
     fn workspace_changed(&self) {
         if let Some(st) = self.0.upgrade() {
-            st.emit(EV_CHANGED, json!({"paths": [], "source": "agent"}));
+            st.emit(UiEvent::Changed("agent"));
             st.sync_statuses(true);
         }
     }

@@ -1,72 +1,174 @@
 //! The system tray icon. It exists only while "Keep running in the tray" is on in Settings:
-//! closing the window then hides it, and the icon brings it back.
+//! closing the window then keeps the program running, and the icon brings the window back.
+//!
+//! Linux speaks the StatusNotifierItem protocol directly (`ksni`), so no GTK is needed.
 
 use crate::i18n::Lang;
-use tauri::menu::MenuBuilder;
-use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager};
+use crate::state::AppState;
+use parking_lot::Mutex;
+use std::sync::Arc;
 
-const ID: &str = "main";
-/// Sent to the main window by the "New task" item of the tray menu.
-pub const EV_NEW_TASK: &str = "tray://new-task";
+static TRAY: Mutex<Option<system::Handle>> = Mutex::new(None);
 
-/// Shows the main window again and gives it the focus.
-pub fn show_main(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
-    }
-}
-
-/// Is the tray icon there? Without it a hidden window could not be brought back.
-pub fn active(app: &AppHandle) -> bool {
-    app.tray_by_id(ID).is_some()
+/// Is the tray icon there? Without it a closed window could not be brought back.
+pub fn active() -> bool {
+    TRAY.lock().is_some()
 }
 
 /// Adds or removes the tray icon. Fails with a message for the owner when the system has no tray.
-pub fn apply(app: &AppHandle, on: bool) -> Result<(), String> {
+pub fn apply(state: &Arc<AppState>, on: bool) -> Result<(), String> {
+    let mut tray = TRAY.lock();
     if !on {
-        app.remove_tray_by_id(ID);
+        if let Some(t) = tray.take() {
+            system::remove(t);
+        }
         return Ok(());
     }
-    if active(app) {
-        return Ok(());
+    if tray.is_none() {
+        let lang = Lang::of(&state.settings.read().language);
+        *tray = Some(system::add(state.desk.clone(), lang)?);
     }
-    // On Linux the tray library is loaded when the icon is created, and a system without it
-    // makes that code panic instead of returning an error.
-    let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| build(app)));
-    match built {
-        Ok(Ok(())) => Ok(()),
-        Ok(Err(e)) => Err(format!("The tray icon could not be created: {e}")),
-        Err(_) => Err("This system has no tray the program can use. On Linux, install libayatana-appindicator3.".into()),
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+mod system {
+    use super::Lang;
+    use crate::desk::{Desk, UiEvent};
+    use ksni::blocking::TrayMethods;
+    use ksni::menu::StandardItem;
+    use ksni::MenuItem;
+    use std::sync::Arc;
+
+    pub type Handle = ksni::blocking::Handle<Tray>;
+
+    pub struct Tray {
+        desk: Arc<Desk>,
+        lang: Lang,
+        icon: Vec<ksni::Icon>,
+    }
+
+    impl ksni::Tray for Tray {
+        fn id(&self) -> String {
+            "gh-finishline-tracker".into()
+        }
+        fn title(&self) -> String {
+            "GH Finishline Tracker".into()
+        }
+        fn icon_pixmap(&self) -> Vec<ksni::Icon> {
+            self.icon.clone()
+        }
+        fn tool_tip(&self) -> ksni::ToolTip {
+            ksni::ToolTip { title: "GH Finishline Tracker".into(), ..Default::default() }
+        }
+        fn activate(&mut self, _x: i32, _y: i32) {
+            self.desk.show_main();
+        }
+        fn menu(&self) -> Vec<MenuItem<Self>> {
+            vec![
+                StandardItem { label: self.lang.tray_open().into(), activate: Box::new(|t: &mut Self| t.desk.show_main()), ..Default::default() }.into(),
+                StandardItem {
+                    label: self.lang.tray_new_task().into(),
+                    activate: Box::new(|t: &mut Self| {
+                        t.desk.emit(UiEvent::NewTask);
+                        t.desk.show_main();
+                    }),
+                    ..Default::default()
+                }
+                .into(),
+                MenuItem::Separator,
+                StandardItem { label: self.lang.tray_quit().into(), activate: Box::new(|t: &mut Self| t.desk.quit()), ..Default::default() }.into(),
+            ]
+        }
+    }
+
+    pub fn add(desk: Arc<Desk>, lang: Lang) -> Result<Handle, String> {
+        let icon = [22, 44, 64]
+            .map(|size| {
+                let i = crate::icon::rgba(size);
+                // The protocol wants ARGB.
+                let data = i.rgba.chunks(4).flat_map(|p| [p[3], p[0], p[1], p[2]]).collect();
+                ksni::Icon { width: i.width as i32, height: i.height as i32, data }
+            })
+            .to_vec();
+        Tray { desk, lang, icon }.spawn().map_err(|e| format!("This desktop has no tray the program can use: {e}. On GNOME, install the AppIndicator extension."))
+    }
+
+    pub fn remove(t: Handle) {
+        t.shutdown().wait();
     }
 }
 
-fn build(app: &AppHandle) -> tauri::Result<()> {
-    let lang = app.try_state::<std::sync::Arc<crate::state::AppState>>().map(|s| Lang::of(&s.settings.read().language)).unwrap_or(Lang::En);
-    let menu = MenuBuilder::new(app).text("open", lang.tray_open()).text("new-task", lang.tray_new_task()).separator().text("quit", lang.tray_quit()).build()?;
-    let mut tray = TrayIconBuilder::with_id(ID)
-        .tooltip("GH Finishline Tracker")
-        .menu(&menu)
-        .show_menu_on_left_click(false)
-        .on_menu_event(|app, event| match event.id().as_ref() {
-            "open" => show_main(app),
-            "new-task" => {
-                show_main(app);
-                let _ = app.emit_to("main", EV_NEW_TASK, ());
-            }
-            "quit" => app.exit(0),
-            _ => {}
-        })
-        .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
-                show_main(tray.app_handle());
-            }
-        });
-    if let Some(icon) = app.default_window_icon() {
-        tray = tray.icon(icon.clone());
+#[cfg(windows)]
+mod system {
+    use super::Lang;
+    use crate::desk::{Desk, UiEvent};
+    use std::sync::Arc;
+    use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
+    use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+
+    /// The icon belongs to the thread of `win_loop`, which hands out its messages.
+    pub struct Handle;
+
+    thread_local! {
+        static ICON: std::cell::RefCell<Option<TrayIcon>> = const { std::cell::RefCell::new(None) };
     }
-    tray.build(app)?;
-    Ok(())
+
+    pub fn add(desk: Arc<Desk>, lang: Lang) -> Result<Handle, String> {
+        crate::win_loop::run(move || build(desk, lang).map(|t| ICON.with(|i| *i.borrow_mut() = Some(t))))
+            .map_err(|e| format!("The tray icon could not be created: {e}"))?;
+        Ok(Handle)
+    }
+
+    pub fn remove(_: Handle) {
+        crate::win_loop::run(|| ICON.with(|i| *i.borrow_mut() = None));
+    }
+
+    fn build(desk: Arc<Desk>, lang: Lang) -> anyhow::Result<TrayIcon> {
+        let menu = Menu::new();
+        menu.append(&MenuItem::with_id("open", lang.tray_open(), true, None))?;
+        menu.append(&MenuItem::with_id("new-task", lang.tray_new_task(), true, None))?;
+        menu.append(&PredefinedMenuItem::separator())?;
+        menu.append(&MenuItem::with_id("quit", lang.tray_quit(), true, None))?;
+        let on_menu = desk.clone();
+        MenuEvent::set_event_handler(Some(move |e: MenuEvent| {
+            let MenuId(id) = e.id();
+            match id.as_str() {
+                "open" => on_menu.show_main(),
+                "new-task" => {
+                    on_menu.emit(UiEvent::NewTask);
+                    on_menu.show_main();
+                }
+                "quit" => on_menu.quit(),
+                _ => {}
+            }
+        }));
+        TrayIconEvent::set_event_handler(Some(move |e: TrayIconEvent| {
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
+                desk.show_main();
+            }
+        }));
+        let i = crate::icon::rgba(32);
+        Ok(TrayIconBuilder::new()
+            .with_tooltip("GH Finishline Tracker")
+            .with_menu(Box::new(menu))
+            .with_menu_on_left_click(false)
+            .with_icon(Icon::from_rgba(i.rgba, i.width, i.height)?)
+            .build()?)
+    }
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+mod system {
+    use super::Lang;
+    use crate::desk::Desk;
+    use std::sync::Arc;
+
+    pub struct Handle;
+
+    pub fn add(_: Arc<Desk>, _: Lang) -> Result<Handle, String> {
+        Err("The tray is not supported on this system yet.".into())
+    }
+
+    pub fn remove(_: Handle) {}
 }

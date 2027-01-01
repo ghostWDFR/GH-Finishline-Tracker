@@ -4,9 +4,8 @@
 //! is a `gh-finishline-data` folder with `settings.json`; moving the exe moves its settings with
 //! it. Only machine-local preferences live here; all user content lives in the workspace folder.
 //!
-//! WebView2 cannot run without a user-data folder on disk, so it gets a hidden, throw-away
-//! `.webview` folder inside `gh-finishline-data`. The webview runs in private (incognito) mode,
-//! nothing in it is meant to persist, and the folder is deleted when the app exits.
+//! Versions before 2.0 drew the interface in a webview and kept its throw-away data in a hidden
+//! `.webview` folder inside `gh-finishline-data`; a folder they left behind is removed at start.
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -29,7 +28,7 @@ pub struct Settings {
     /// server is started for the first time. Kept here, outside the workspace, so it is never
     /// synced or shown to an agent.
     pub mcp_token: String,
-    /// UI theme preset id, e.g. "dark", "light", "midnight" (the list is in `src/lib/themes.ts`).
+    /// UI theme preset id, e.g. "dark", "light", "midnight" (the list is in `ui/theme.rs`).
     pub theme: String,
     /// Language of the interface: one of `i18n::LANGUAGES`.
     pub language: String,
@@ -119,7 +118,7 @@ impl Default for Settings {
 pub const DATA_DIR_NAME: &str = "gh-finishline-data";
 /// Folder name used by v0.1.0; migrated on first start.
 const LEGACY_DATA_DIR_NAME: &str = "finishline-data";
-/// Hidden, throw-away WebView2 user-data folder inside the data folder.
+/// Hidden webview folder of versions before 2.0, inside the data folder.
 const WEBVIEW_DIR_NAME: &str = ".webview";
 
 fn exe_dir() -> PathBuf {
@@ -135,45 +134,10 @@ pub fn data_dir() -> PathBuf {
     exe_dir().join(DATA_DIR_NAME)
 }
 
-/// WebView2 user-data folder (private mode, removed on exit).
-pub fn webview_dir() -> PathBuf {
-    data_dir().join(WEBVIEW_DIR_NAME)
+/// Removes the webview folder a version before 2.0 may have left.
+pub fn remove_webview_dir() {
+    let _ = std::fs::remove_dir_all(data_dir().join(WEBVIEW_DIR_NAME));
 }
-
-/// Removes any leftover WebView data, recreates the folder and hides it.
-pub fn prepare_webview_dir() -> Result<PathBuf> {
-    let dir = webview_dir();
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir)?;
-    hide(&dir);
-    Ok(dir)
-}
-
-/// Deletes the WebView data folder. WebView2 helper processes may still hold files for a
-/// moment after the window closes, so this retries briefly; leftovers are removed next start.
-pub fn cleanup_webview_dir() {
-    let dir = webview_dir();
-    for _ in 0..20 {
-        if std::fs::remove_dir_all(&dir).is_ok() || !dir.exists() {
-            return;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    }
-}
-
-#[cfg(windows)]
-fn hide(path: &Path) {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let _ = std::process::Command::new("attrib")
-        .arg("+h")
-        .arg(path)
-        .creation_flags(CREATE_NO_WINDOW)
-        .status();
-}
-
-#[cfg(not(windows))]
-fn hide(_path: &Path) {}
 
 /// Moves settings from the old `finishline-data` folder next to the exe and removes the old
 /// WebView cache there. Does nothing when a custom data folder is set.

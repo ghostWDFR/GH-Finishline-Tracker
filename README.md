@@ -31,7 +31,7 @@ Starting projects is easy. Finishing them is not. GH Finishline Tracker gives ev
 value, progress, remaining effort and complexity. Projects are ranked by priority and then by
 that score, so the answer to "what should I work on today?" is on the first screen.
 
-- **Desktop app for Windows and Linux**, built with Tauri 2, React and Rust.
+- **Native desktop app for Windows and Linux**, written in Rust. No browser inside: it starts at once and stays smooth with thousands of tasks.
 - **No account, no cloud, no telemetry.** It works fully offline.
 - **Portable.** One program file and a settings folder next to it. Nothing is installed.
 
@@ -146,9 +146,8 @@ Windows 10 or 11, or Linux x64 (experimental), is required.
 2. Run the program: `GH Finishline Tracker` on Windows, `gh-finishline-tracker` on Linux. There is no installer.
 3. On first start, create a workspace (a folder for your data) or open an existing one.
 
-Keep the program and the `gh-finishline-data` folder together. On Windows the app needs Microsoft
-Edge WebView2 Runtime, which is included in Windows 10 and 11. On Linux it needs WebKitGTK 4.1; see
-`README.txt` in the archive. Git is optional: it is used for repository history and workspace sync.
+Keep the program and the `gh-finishline-data` folder together. It needs a graphics
+driver with OpenGL and nothing else; for Linux see `README.txt` in the archive. Git is optional: it is used for repository history and workspace sync.
 
 > [!NOTE]
 > The Windows build is not code-signed, so Windows SmartScreen may show a warning on first start.
@@ -203,32 +202,29 @@ On Linux the program is called `gh-finishline-tracker`. Results are printed as J
 
 ## Build from source
 
-You need Node.js 24, pnpm 10, a stable Rust toolchain and Microsoft C++ Build Tools.
+You need a stable Rust toolchain, and on Windows the Microsoft C++ Build Tools.
 
 ```bash
-pnpm install
-pnpm tauri dev                 # run with hot reload
-pnpm tauri build --no-bundle   # the program is written to src-tauri/target/release/
+cd src-tauri
+cargo run               # run it
+cargo build --release   # the program is written to target/release/
 ```
 
 Checks before a commit:
 
 ```bash
-pnpm typecheck
-cd src-tauri && cargo test
+cargo test
 ```
 
 <details>
 <summary>Project structure</summary>
 
 ```
-src/           React + TypeScript UI (Vite, Tailwind)
-  lib/         Tauri command wrappers, state store, themes, languages
+src-tauri/     the program
+  assets/      fonts and the list of third-party licenses
   locales/     translations of the interface
-  components/  shell, UI primitives, editors
-  views/       one file per screen
-src-tauri/     Rust core (Tauri 2)
   src/
+    ui/             the interface: store, themes, parts, one file per page
     workspace.rs    reading and writing records
     frontmatter.rs  line-preserving frontmatter edits
     schema.rs       record types and allowed values

@@ -1,31 +1,21 @@
-//! Notices: short messages in a small window in the corner of the screen, shown while the main
-//! window is hidden or in the background.
+//! Notices: short messages in the corner of the screen, shown while the main window is closed or
+//! in the background.
 //!
-//! The window is drawn by the app itself. System notifications need the program to be registered
-//! in the system (a shortcut or a registry entry), and a portable program leaves no such traces.
-//! The window never takes the keyboard focus, so it does not interrupt typing in another program.
+//! On Linux they go to the notification service of the desktop (`org.freedesktop.Notifications`):
+//! a program there cannot choose where its window stands, and the service needs no registration.
+//! Elsewhere the program draws them in a small window of its own (`ui::notices`): system
+//! notifications need it to be registered in the system (a shortcut or a registry entry), and a
+//! portable program leaves no such traces. That window never takes the keyboard focus.
 
+use crate::desk::{Desk, UiEvent};
 use parking_lot::Mutex;
-use serde::Serialize;
 use std::sync::atomic::{AtomicU64, Ordering};
-use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl, WebviewWindowBuilder};
-
-/// Label of the notice window.
-pub const WINDOW: &str = "notice";
-/// Sent to the notice window when the list of notices changed.
-pub const EV_CHANGED: &str = "notice://changed";
-/// Sent to the main window when a notice was clicked; the payload is the section to open.
-pub const EV_OPEN: &str = "notice://open";
 
 /// Notices on screen at once; an older one gives way to a new one.
+#[cfg(not(target_os = "linux"))]
 const MAX: usize = 4;
-/// Size of the window in points. `NoticeWindow.tsx` draws rows of the same height.
-const WIDTH: f64 = 360.0;
-const ROW: f64 = 72.0;
-/// Distance from the edges of the screen's work area.
-const MARGIN: f64 = 16.0;
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone)]
 pub struct Notice {
     pub id: u64,
     pub title: String,
@@ -38,8 +28,6 @@ pub struct Notice {
 pub struct Notices {
     list: Mutex<Vec<Notice>>,
     next_id: AtomicU64,
-    /// One change of the window at a time: two notices in a row must not create two windows.
-    window: Mutex<()>,
 }
 
 impl Notices {
@@ -47,83 +35,65 @@ impl Notices {
         self.list.lock().clone()
     }
 
-    pub fn push(&self, app: &AppHandle, title: String, text: String, view: Option<String>) {
+    pub fn push(&self, desk: &std::sync::Arc<Desk>, title: String, text: String, view: Option<String>) {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
+        let notice = Notice { id, title, text, view };
+        #[cfg(target_os = "linux")]
+        let desk = desk.clone();
+        #[cfg(target_os = "linux")]
+        std::thread::spawn(move || {
+            if let Err(e) = system(&notice, &desk) {
+                eprintln!("could not show a notice: {e}");
+            }
+        });
+        #[cfg(not(target_os = "linux"))]
         {
             let mut list = self.list.lock();
-            let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
-            list.push(Notice { id, title, text, view });
+            list.push(notice);
             let extra = list.len().saturating_sub(MAX);
             list.drain(..extra);
+            drop(list);
+            desk.notices_changed();
         }
-        self.refresh(app);
     }
 
     /// Removes a notice and returns it, if it was still there.
-    pub fn dismiss(&self, app: &AppHandle, id: u64) -> Option<Notice> {
-        let removed = {
-            let mut list = self.list.lock();
-            list.iter().position(|n| n.id == id).map(|i| list.remove(i))
-        };
-        if removed.is_some() {
-            self.refresh(app);
-        }
-        removed
-    }
-
-    /// Brings the window in line with the list: opens it, resizes it, or closes it when the list
-    /// is empty. Runs on its own thread, because a window cannot be created from a command.
-    fn refresh(&self, app: &AppHandle) {
-        let app = app.clone();
-        std::thread::spawn(move || {
-            let Some(state) = app.try_state::<std::sync::Arc<crate::state::AppState>>() else {
-                return;
-            };
-            let _one_at_a_time = state.notices.window.lock();
-            let count = state.notices.list.lock().len();
-            if let Err(e) = show(&app, count) {
-                eprintln!("could not show the notice window: {e}");
-            }
-        });
+    pub fn dismiss(&self, id: u64) -> Option<Notice> {
+        let mut list = self.list.lock();
+        list.iter().position(|n| n.id == id).map(|i| list.remove(i))
     }
 }
 
-fn show(app: &AppHandle, count: usize) -> tauri::Result<()> {
-    let open = app.get_webview_window(WINDOW);
-    if count == 0 {
-        return open.map(|w| w.close()).unwrap_or(Ok(()));
+/// A notice was clicked: bring the main window to the front and open the section it is about.
+pub fn open(desk: &Desk, notice: &Notice) {
+    if let Some(view) = &notice.view {
+        desk.emit(UiEvent::Open(view.clone()));
     }
-    let height = ROW * count as f64;
-    // Bottom right corner of the main screen, above the taskbar.
-    let (x, y) = match app.primary_monitor()? {
-        Some(screen) => {
-            let scale = screen.scale_factor();
-            let area = screen.work_area();
-            let right = (area.position.x as f64 + area.size.width as f64) / scale;
-            let bottom = (area.position.y as f64 + area.size.height as f64) / scale;
-            (right - WIDTH - MARGIN, bottom - height - MARGIN)
+    desk.show_main();
+}
+
+/// Hands the notice to the desktop and waits until it is clicked or gone.
+#[cfg(target_os = "linux")]
+fn system(notice: &Notice, desk: &Desk) -> anyhow::Result<()> {
+    use notify_rust::Notification;
+    /// How long the notice stays. The service may keep it in its history afterwards.
+    const SHOWN_MS: i32 = 12_000;
+    let mut n = Notification::new();
+    n.appname("GH Finishline Tracker").summary(&notice.title).body(&escape(&notice.text)).timeout(SHOWN_MS).action("default", "Open");
+    // The service reads the icon from a file; it lies with the settings, next to the program.
+    if let Some(icon) = crate::icon::file() {
+        n.icon(&icon.to_string_lossy());
+    }
+    n.show()?.wait_for_action(|action| {
+        if action == "default" {
+            open(desk, notice);
         }
-        None => (MARGIN, MARGIN),
-    };
-    if let Some(window) = open {
-        window.set_size(LogicalSize::new(WIDTH, height))?;
-        window.set_position(LogicalPosition::new(x, y))?;
-        return window.emit(EV_CHANGED, ());
-    }
-    WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::App("index.html".into()))
-        .title("GH Finishline Tracker")
-        .inner_size(WIDTH, height)
-        .position(x, y)
-        .decorations(false)
-        .resizable(false)
-        .shadow(true)
-        .always_on_top(true)
-        .skip_taskbar(true)
-        .focused(false)
-        .focusable(false)
-        // The same private data folder as the main window: a webview without one would create
-        // its own in the user profile.
-        .data_directory(crate::settings::webview_dir())
-        .incognito(true)
-        .build()?;
+    });
     Ok(())
+}
+
+/// The body of a desktop notification may carry simple markup, so the signs of markup are escaped.
+#[cfg(target_os = "linux")]
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }

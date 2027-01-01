@@ -110,7 +110,7 @@ fn origin_allowed(headers: &HeaderMap) -> bool {
         None => true,
         Some(o) => {
             let o = o.to_lowercase();
-            ["http://127.0.0.1", "http://localhost", "https://127.0.0.1", "https://localhost", "tauri://localhost", "http://tauri.localhost"]
+            ["http://127.0.0.1", "http://localhost", "https://127.0.0.1", "https://localhost"]
                 .iter()
                 .any(|p| o == *p || o.starts_with(&format!("{p}:")))
         }

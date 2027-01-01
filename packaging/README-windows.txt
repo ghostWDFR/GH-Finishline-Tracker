@@ -7,10 +7,11 @@ Run "GH Finishline Tracker.exe". No installer, no account, works offline.
   made before. All data is stored there as Markdown files that you can edit in
   any text editor.
 - Settings are kept in the "gh-finishline-data" folder next to the exe.
-  Nothing is written to AppData, and no browser cache is kept between runs.
+  Nothing is written to AppData.
   Keep the exe and that folder together.
-- Requires Microsoft Edge WebView2 Runtime (included in Windows 10/11) and Git
-  (optional: needed for repository history and workspace sync).
+- Draws its window with OpenGL, which every graphics driver includes. No browser
+  component is needed. Git is optional: it is used for repository history and
+  workspace sync.
 - The exe is not code-signed. If Windows SmartScreen shows a warning on first
   start, choose "More info", then "Run anyway".
 

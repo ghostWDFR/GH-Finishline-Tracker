@@ -1,7 +1,7 @@
 name: Release
 
 # Runs only when started by hand: Actions tab -> Release -> Run workflow.
-# It builds the version written in package.json for Windows and Linux and creates a draft
+# It builds the version written in src-tauri/Cargo.toml for Windows and Linux and creates a draft
 # release with the archives. Nothing is public until you publish the draft.
 on:
   workflow_dispatch:
@@ -26,15 +26,13 @@ jobs:
       - name: Read and check the version
         id: read
         run: |
-          package=$(node -p "require('./package.json').version")
-          tauri=$(node -p "require('./src-tauri/tauri.conf.json').version")
-          cargo=$(sed -n '/^\[package\]/,/^\[/{s/^version *= *"\(.*\)"/\1/p}' src-tauri/Cargo.toml | head -n 1)
-          echo "package.json $package, tauri.conf.json $tauri, Cargo.toml $cargo"
-          if [ "$package" != "$tauri" ] || [ "$package" != "$cargo" ]; then
-            echo "::error::The version is not the same in package.json, tauri.conf.json and Cargo.toml."
+          version=$(sed -n '/^\[package\]/,/^\[/{s/^version *= *"\(.*\)"/\1/p}' src-tauri/Cargo.toml | head -n 1)
+          echo "Cargo.toml $version"
+          if [ -z "$version" ]; then
+            echo "::error::There is no version in src-tauri/Cargo.toml."
             exit 1
           fi
-          echo "version=$package" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Make sure this version is not released yet
         if: inputs.create_release
@@ -56,33 +54,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
-
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
 
-      - name: Install frontend dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Check types
-        run: pnpm typecheck
-
       - name: Run Rust tests
         working-directory: src-tauri
         run: cargo test
 
       - name: Build
-        run: pnpm tauri build --no-bundle
+        working-directory: src-tauri
+        run: cargo build --release --locked
 
       - name: Pack
         shell: pwsh
@@ -90,7 +74,7 @@ jobs:
           # No version in the name: after an update from inside the program it would be wrong.
           $dir = "GH Finishline Tracker"
           New-Item -ItemType Directory -Force "out/$dir" | Out-Null
-          Copy-Item "src-tauri/target/release/GH Finishline Tracker.exe" "out/$dir/"
+          Copy-Item "src-tauri/target/release/finishline.exe" "out/$dir/GH Finishline Tracker.exe"
           (Get-Content packaging/README-windows.txt -Raw).Replace('{version}', $env:VERSION) | Set-Content "out/$dir/README.txt" -NoNewline
           Copy-Item LICENSE "out/$dir/LICENSE.txt"
           Copy-Item third-party-licenses "out/$dir/third-party-licenses" -Recurse
@@ -119,17 +103,7 @@ jobs:
       - name: Install system libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
-            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
-
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
+          sudo apt-get install -y build-essential pkg-config libxkbcommon-dev libwayland-dev libxdo-dev
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -137,17 +111,19 @@ jobs:
         with:
           workspaces: src-tauri
 
-      - name: Install frontend dependencies
-        run: pnpm install --frozen-lockfile
+      - name: Run tests
+        working-directory: src-tauri
+        run: cargo test --locked
 
       - name: Build
-        run: pnpm tauri build --no-bundle
+        working-directory: src-tauri
+        run: cargo build --release --locked
 
       - name: Pack
         run: |
           dir="GH Finishline Tracker"
           mkdir -p "out/$dir"
-          cp "src-tauri/target/release/GH Finishline Tracker" "out/$dir/gh-finishline-tracker"
+          cp "src-tauri/target/release/finishline" "out/$dir/gh-finishline-tracker"
           chmod +x "out/$dir/gh-finishline-tracker"
           sed "s/{version}/$VERSION/g" packaging/README-linux.txt > "out/$dir/README.txt"
           cp LICENSE "out/$dir/LICENSE.txt"
@@ -195,7 +171,7 @@ jobs:
             echo
             echo "- **Windows 10 / 11:** \`GH-Finishline-Tracker-v$VERSION-windows-x64.zip\`. Unpack it and run the program; there is nothing to install."
             if [ "$LINUX_RESULT" = "success" ]; then
-              echo "- **Linux x64 (experimental):** \`GH-Finishline-Tracker-v$VERSION-linux-x64.tar.gz\`. Needs WebKitGTK 4.1; see README.txt inside."
+              echo "- **Linux x64 (experimental):** \`GH-Finishline-Tracker-v$VERSION-linux-x64.tar.gz\`. Unpack it and run the program; see README.txt inside."
             fi
             echo
             echo "\`SHA256SUMS.txt\` lists the checksums of the archives."

@@ -1,21 +1,22 @@
-//! Tauri commands: the UI's only way to touch files. Errors are returned as strings.
+//! What the interface can ask of the core: its only way to touch files. Errors are returned as
+//! strings. Calls that read the disk, run git or use the network must not be made on the thread that
+//! draws the window: the interface runs them through `Store::run`.
 
-use crate::state::{AppState, EV_CHANGED};
+use crate::desk::UiEvent;
+use crate::state::AppState;
 use crate::workspace::{Record, Snapshot, Workspace};
 use crate::{finance, fsutil, git, importer, repo, schema};
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter, State};
 
-type S<'a> = State<'a, Arc<AppState>>;
+type S<'a> = &'a Arc<AppState>;
 type R<T> = Result<T, String>;
 
 fn err<E: std::fmt::Display>(e: E) -> String {
     e.to_string()
 }
 
-#[tauri::command]
 pub fn app_info(state: S) -> Value {
     let s = state.settings.read().clone();
     json!({
@@ -27,7 +28,6 @@ pub fn app_info(state: S) -> Value {
     })
 }
 
-#[tauri::command(async)]
 pub fn inspect_folder(path: String) -> Value {
     let p = PathBuf::from(&path);
     let exists = p.is_dir();
@@ -37,7 +37,6 @@ pub fn inspect_folder(path: String) -> Value {
     json!({"exists": exists, "is_workspace": is_ws, "empty": entries == 0, "looks_like_obsidian_tracker": looks_obsidian})
 }
 
-#[tauri::command(async)]
 pub fn open_workspace(state: S, path: String, create: bool, name: Option<String>) -> R<Snapshot> {
     let p = PathBuf::from(&path);
     if create {
@@ -46,7 +45,7 @@ pub fn open_workspace(state: S, path: String, create: bool, name: Option<String>
     if !Workspace::is_initialized(&p) && !create {
         return Err("this folder is not a workspace yet".into());
     }
-    let ws = state.inner().open_workspace(&p).map_err(err)?;
+    let ws = state.open_workspace(&p).map_err(err)?;
     if create || !Workspace::is_initialized(&p) {
         let n = name.unwrap_or_else(|| p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or("Workspace".into()));
         ws.initialize(&n).map_err(err)?;
@@ -54,24 +53,20 @@ pub fn open_workspace(state: S, path: String, create: bool, name: Option<String>
     Ok(ws.scan())
 }
 
-#[tauri::command(async)]
 pub fn close_workspace(state: S) -> R<()> {
     *state.workspace.write() = None;
     state.settings.write().workspace = None;
     state.save_settings().map_err(err)
 }
 
-#[tauri::command(async)]
 pub fn snapshot(state: S) -> R<Snapshot> {
     Ok(state.ws().map_err(err)?.scan())
 }
 
-#[tauri::command]
 pub fn get_schema() -> Value {
     schema::reference()
 }
 
-#[tauri::command(async)]
 pub fn create_record(state: S, kind: String, fields: Map<String, Value>, body: Option<String>) -> R<Record> {
     let ws = state.ws().map_err(err)?;
     let r = ws.create(&kind, fields, body.as_deref().unwrap_or("")).map_err(err)?;
@@ -84,31 +79,26 @@ pub fn create_record(state: S, kind: String, fields: Map<String, Value>, body: O
 }
 
 /// Packs the open workspace into `dest` (.zip). Returns how many files went in.
-#[tauri::command]
-pub async fn export_workspace(state: S<'_>, dest: String) -> R<usize> {
+pub fn export_workspace(state: S, dest: String) -> R<usize> {
     let ws = state.ws().map_err(err)?;
-    tauri::async_runtime::spawn_blocking(move || crate::transfer::export(&ws, Path::new(&dest)).map_err(err)).await.map_err(err)?
+    crate::transfer::export(&ws, Path::new(&dest)).map_err(err)
 }
 
 /// What importing `archive` into `folder` would do; writes nothing.
-#[tauri::command]
-pub async fn import_plan(archive: String, folder: String) -> R<crate::transfer::Plan> {
-    tauri::async_runtime::spawn_blocking(move || crate::transfer::plan(Path::new(&archive), Path::new(&folder)).map_err(err)).await.map_err(err)?
+pub fn import_plan(archive: String, folder: String) -> R<crate::transfer::Plan> {
+    crate::transfer::plan(Path::new(&archive), Path::new(&folder)).map_err(err)
 }
 
 /// Imports the archive as planned, then opens the workspace that was written.
-#[tauri::command]
-pub async fn import_apply(state: S<'_>, archive: String, folder: String, replace_newer: bool) -> R<crate::transfer::Imported> {
-    let f = folder.clone();
-    let done = tauri::async_runtime::spawn_blocking(move || crate::transfer::apply(Path::new(&archive), Path::new(&f), replace_newer).map_err(err)).await.map_err(err)??;
-    state.inner().open_workspace(Path::new(&done.folder)).map_err(err)?;
-    state.emit(EV_CHANGED, json!({"paths": [], "source": "external"}));
+pub fn import_apply(state: S, archive: String, folder: String, replace_newer: bool) -> R<crate::transfer::Imported> {
+    let done = crate::transfer::apply(Path::new(&archive), Path::new(&folder), replace_newer).map_err(err)?;
+    state.open_workspace(Path::new(&done.folder)).map_err(err)?;
+    state.emit(UiEvent::Changed("external"));
     Ok(done)
 }
 
 /// The project template (`_Templates/Project tasks.md`): where it is, whether it exists and the
 /// tasks a new project gets from it.
-#[tauri::command(async)]
 pub fn template_info(state: S) -> R<Value> {
     let ws = state.ws().map_err(err)?;
     let path = ws.root.join(crate::workspace::TEMPLATE_FILE);
@@ -117,7 +107,6 @@ pub fn template_info(state: S) -> R<Value> {
 }
 
 /// Writes a project template with an example, unless one exists.
-#[tauri::command(async)]
 pub fn template_create(state: S) -> R<Value> {
     let ws = state.ws().map_err(err)?;
     let path = ws.root.join(crate::workspace::TEMPLATE_FILE);
@@ -129,7 +118,6 @@ pub fn template_create(state: S) -> R<Value> {
     template_info(state)
 }
 
-#[tauri::command(async)]
 pub fn update_record(state: S, id: String, changes: Map<String, Value>, body: Option<String>, base_hash: Option<String>) -> R<Record> {
     let r = state.ws().map_err(err)?.update(&id, changes, body.as_deref(), base_hash.as_deref()).map_err(err)?;
     // The owner's own change: remembered without a notice.
@@ -137,48 +125,40 @@ pub fn update_record(state: S, id: String, changes: Map<String, Value>, body: Op
     Ok(r)
 }
 
-#[tauri::command(async)]
 pub fn move_task(state: S, id: String, project: Option<String>) -> R<Record> {
     let p = project.filter(|s| !s.is_empty());
     state.ws().map_err(err)?.move_task(&id, p.as_deref()).map_err(err)
 }
 
 /// Move a group's folder to another board column, with the tasks it holds there.
-#[tauri::command(async)]
 pub fn move_group(state: S, id: String, from: String, to: String) -> R<Vec<String>> {
     let moved = state.ws().map_err(err)?.move_group(&id, &from, &to).map_err(err)?;
     state.sync_statuses(false);
     Ok(moved)
 }
 
-#[tauri::command(async)]
 pub fn delete_record(state: S, id: String) -> R<String> {
     state.ws().map_err(err)?.delete(&id).map_err(err)
 }
 
-#[tauri::command(async)]
 pub fn repair_workspace(state: S) -> R<Vec<String>> {
     state.ws().map_err(err)?.repair().map_err(err)
 }
 
-#[tauri::command(async)]
 pub fn update_workspace_config(state: S, changes: Map<String, Value>) -> R<()> {
     state.ws().map_err(err)?.update_config(changes).map_err(err)
 }
 
-#[tauri::command(async)]
 pub fn search(state: S, query: String) -> R<Vec<Value>> {
     Ok(state.ws().map_err(err)?.search(&query, None, 40))
 }
 
-#[tauri::command(async)]
 pub fn subscription_summary(state: S) -> R<Value> {
     let snap = state.ws().map_err(err)?.scan();
     Ok(finance::summary(&snap.records, &snap.config))
 }
 
 /// What was paid for subscriptions between two dates (YYYY-MM-DD, inclusive).
-#[tauri::command(async)]
 pub fn subscription_spending(state: S, from: String, to: String) -> R<Value> {
     let (from, to) = finance::parse_range(&from, &to).map_err(err)?;
     let snap = state.ws().map_err(err)?.scan();
@@ -186,7 +166,6 @@ pub fn subscription_spending(state: S, from: String, to: String) -> R<Value> {
 }
 
 /// Money received between two dates (YYYY-MM-DD, inclusive).
-#[tauri::command(async)]
 pub fn income_summary(state: S, from: String, to: String) -> R<Value> {
     let (from, to) = finance::parse_range(&from, &to).map_err(err)?;
     let snap = state.ws().map_err(err)?.scan();
@@ -194,7 +173,6 @@ pub fn income_summary(state: S, from: String, to: String) -> R<Value> {
 }
 
 /// One-off payments made between two dates (YYYY-MM-DD, inclusive).
-#[tauri::command(async)]
 pub fn expense_summary(state: S, from: String, to: String) -> R<Value> {
     let (from, to) = finance::parse_range(&from, &to).map_err(err)?;
     let snap = state.ws().map_err(err)?.scan();
@@ -204,71 +182,54 @@ pub fn expense_summary(state: S, from: String, to: String) -> R<Value> {
 // ---------------------------------------------------------------- repositories (owner UI)
 
 /// Give a linked repository its own display name (an empty name removes it).
-#[tauri::command(async)]
 pub fn rename_repository(state: S, project: String, path: String, name: Option<String>) -> R<Record> {
     state.ws().map_err(err)?.rename_repository(&project, &path, name.as_deref()).map_err(err)
 }
 
 /// Commits of a repository that say they close an open task ("closes <id>", see `git::closed_ids`):
 /// the newest commit per task. The owner decides whether to close it (read-only).
-#[tauri::command]
-pub async fn repo_task_refs(state: S<'_>, path: String) -> R<Vec<Value>> {
-    let ws = state.ws().map_err(err)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let snap = ws.scan();
-        let open: std::collections::HashSet<&str> = snap.records.iter().filter(|r| r.kind == "task" && !matches!(r.str("status"), Some("done" | "archived"))).map(|r| r.id.as_str()).collect();
-        let mut seen = std::collections::HashSet::new();
-        let mut out = Vec::new();
-        for m in git::commit_messages(Path::new(&path), 200)? {
-            for id in git::closed_ids(&m.text, &open) {
-                if seen.insert(id.to_string()) {
-                    out.push(json!({"task": id, "hash": m.hash, "short": &m.hash[..m.hash.len().min(8)], "date": m.date, "subject": m.subject}));
-                }
+pub fn repo_task_refs(state: S, path: String) -> R<Vec<Value>> {
+    let snap = state.ws().map_err(err)?.scan();
+    let open: std::collections::HashSet<&str> = snap.records.iter().filter(|r| r.kind == "task" && !matches!(r.str("status"), Some("done" | "archived"))).map(|r| r.id.as_str()).collect();
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for m in git::commit_messages(Path::new(&path), 200).map_err(err)? {
+        for id in git::closed_ids(&m.text, &open) {
+            if seen.insert(id.to_string()) {
+                out.push(json!({"task": id, "hash": m.hash, "short": &m.hash[..m.hash.len().min(8)], "date": m.date, "subject": m.subject}));
             }
         }
-        Ok::<_, anyhow::Error>(out)
-    })
-    .await
-    .map_err(err)?
-    .map_err(err)
+    }
+    Ok(out)
 }
 
 /// TODO / FIXME / HACK markers of a repository, for the owner to turn into tasks (read-only).
-#[tauri::command]
-pub async fn repo_todo_markers(path: String) -> R<Value> {
-    tauri::async_runtime::spawn_blocking(move || crate::repo::todo_markers(Path::new(&path), 300).map_err(err)).await.map_err(err)?
+pub fn repo_todo_markers(path: String) -> R<Value> {
+    crate::repo::todo_markers(Path::new(&path), 300).map_err(err)
 }
 
-#[tauri::command]
-pub async fn repo_status(path: String) -> R<Value> {
-    tauri::async_runtime::spawn_blocking(move || git::status(Path::new(&path)).map_err(err)).await.map_err(err)?
+pub fn repo_status(path: String) -> R<Value> {
+    git::status(Path::new(&path)).map_err(err)
 }
 
 /// Live comparison with the remote via `git ls-remote` (read-only, network, time-limited).
-#[tauri::command]
-pub async fn repo_remote_check(path: String) -> R<Value> {
-    tauri::async_runtime::spawn_blocking(move || git::remote_check(Path::new(&path)).map_err(err)).await.map_err(err)?
+pub fn repo_remote_check(path: String) -> R<Value> {
+    git::remote_check(Path::new(&path)).map_err(err)
 }
 
-#[tauri::command]
-pub async fn repo_commits(path: String, limit: Option<usize>) -> R<Vec<Value>> {
-    tauri::async_runtime::spawn_blocking(move || git::recent_commits(Path::new(&path), limit.unwrap_or(30), None).map_err(err))
-        .await
-        .map_err(err)?
+pub fn repo_commits(path: String, limit: Option<usize>) -> R<Vec<Value>> {
+    git::recent_commits(Path::new(&path), limit.unwrap_or(30), None).map_err(err)
 }
 
 /// Commits per day since a date, for the activity heatmap (read-only).
-#[tauri::command]
-pub async fn repo_activity(path: String, since: String) -> R<Value> {
-    tauri::async_runtime::spawn_blocking(move || git::commit_days(Path::new(&path), &since).map_err(err)).await.map_err(err)?
+pub fn repo_activity(path: String, since: String) -> R<Value> {
+    git::commit_days(Path::new(&path), &since).map_err(err)
 }
 
-#[tauri::command]
-pub async fn repo_docs(path: String) -> R<Vec<String>> {
-    tauri::async_runtime::spawn_blocking(move || repo::doc_files(Path::new(&path)).map_err(err)).await.map_err(err)?
+pub fn repo_docs(path: String) -> R<Vec<String>> {
+    repo::doc_files(Path::new(&path)).map_err(err)
 }
 
-#[tauri::command(async)]
 pub fn repo_read_doc(path: String, rel: String) -> R<String> {
     let p = repo::resolve(Path::new(&path), &rel).map_err(err)?;
     let bytes = std::fs::read(&p).map_err(err)?;
@@ -278,7 +239,6 @@ pub fn repo_read_doc(path: String, rel: String) -> R<String> {
     Ok(String::from_utf8_lossy(&bytes).to_string())
 }
 
-#[tauri::command(async)]
 pub fn set_repo_access(state: S, path: String, allowed: bool) -> R<Vec<String>> {
     let n = crate::mcp::tools::norm_repo(&path);
     {
@@ -292,7 +252,6 @@ pub fn set_repo_access(state: S, path: String, allowed: bool) -> R<Vec<String>> 
     Ok(state.settings.read().approved_repos.clone())
 }
 
-#[tauri::command(async)]
 pub fn path_info(path: String) -> Value {
     let p = Path::new(&path);
     json!({"exists": p.is_dir(), "is_repo": p.is_dir() && git::is_repo(p)})
@@ -300,75 +259,74 @@ pub fn path_info(path: String) -> Value {
 
 // ---------------------------------------------------------------- workspace git sync
 
-#[tauri::command]
-pub async fn ws_git(state: S<'_>, action: String, message: Option<String>, url: Option<String>) -> R<Value> {
-    let ws = state.ws().map_err(err)?;
-    let root = ws.root.clone();
-    let st = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let out = match action.as_str() {
-            "status" => return git::status(&root).map_err(err),
-            "log" => return git::recent_commits(&root, 30, None).map(|v| json!(v)).map_err(err),
-            "init" => git::ws_init(&root),
-            "commit" => git::ws_commit_all(&root, message.as_deref().unwrap_or("")),
-            "pull" => git::ws_pull(&root),
-            "push" => git::ws_push(&root),
-            "remote" => git::ws_set_remote(&root, url.as_deref().unwrap_or("")),
-            _ => return Err(format!("unknown action {action}")),
-        };
-        if matches!(action.as_str(), "pull" | "init") {
-            st.emit(EV_CHANGED, json!({"paths": [], "source": "git"}));
-        }
-        out.map(|s| json!({"output": s})).map_err(err)
-    })
-    .await
-    .map_err(err)?
+pub fn ws_git(state: S, action: &str, message: Option<String>, url: Option<String>) -> R<Value> {
+    let root = state.ws().map_err(err)?.root.clone();
+    let out = match action {
+        "status" => return git::status(&root).map_err(err),
+        "log" => return git::recent_commits(&root, 30, None).map(|v| json!(v)).map_err(err),
+        "init" => git::ws_init(&root),
+        "commit" => git::ws_commit_all(&root, message.as_deref().unwrap_or("")),
+        "pull" => git::ws_pull(&root),
+        "push" => git::ws_push(&root),
+        "remote" => git::ws_set_remote(&root, url.as_deref().unwrap_or("")),
+        _ => return Err(format!("unknown action {action}")),
+    };
+    if matches!(action, "pull" | "init") {
+        state.emit(UiEvent::Changed("git"));
+    }
+    out.map(|s| json!({"output": s})).map_err(err)
 }
 
 // ---------------------------------------------------------------- MCP + settings
 
-#[tauri::command]
 pub fn mcp_activity(state: S) -> Value {
     json!(state.activity.lock().iter().cloned().collect::<Vec<_>>())
 }
 
 /// The days of the workspace's agent log, newest first (`agent_log.rs`).
-#[tauri::command(async)]
 pub fn agent_log_days(state: S) -> R<Vec<crate::agent_log::Day>> {
     crate::agent_log::days(&state.ws().map_err(err)?.root).map_err(err)
 }
 
 /// The agent log of one day (`YYYY-MM-DD`), oldest call first.
-#[tauri::command(async)]
 pub fn agent_log_day(state: S, date: String) -> R<Vec<crate::agent_log::Entry>> {
     crate::agent_log::read_day(&state.ws().map_err(err)?.root, &date).map_err(err)
 }
 
-#[tauri::command]
-pub async fn mcp_configure(state: S<'_>, enabled: bool, port: u16) -> R<Value> {
+pub fn mcp_configure(state: S, enabled: bool, port: u16) -> R<Value> {
     {
         let mut s = state.settings.write();
         s.mcp_enabled = enabled;
         s.mcp_port = port.max(1024);
     }
     state.save_settings().map_err(err)?;
-    state.inner().restart_mcp().await;
+    state.rt.block_on(state.restart_mcp());
     Ok(state.mcp_info())
 }
 
 /// Replaces the access token of the MCP HTTP server. Clients that use the old one are refused.
-#[tauri::command]
-pub async fn mcp_new_token(state: S<'_>) -> R<Value> {
+pub fn mcp_new_token(state: S) -> R<Value> {
     let token = crate::settings::new_mcp_token().map_err(err)?;
     state.settings.write().mcp_token = token;
     state.save_settings().map_err(err)?;
-    state.inner().restart_mcp().await;
+    state.rt.block_on(state.restart_mcp());
     Ok(state.mcp_info())
 }
 
-#[tauri::command]
-#[allow(clippy::too_many_arguments)]
-pub fn save_preferences(app: AppHandle, state: S, theme: Option<String>, language: Option<String>, editor_command: Option<String>, tasks_view: Option<String>, spending_chart: Option<String>, sidebar_collapsed: Option<bool>, hidden_columns: Option<Vec<String>>) -> R<()> {
+/// Choices the interface remembers. Only the fields that are set change.
+#[derive(Debug, Default, Clone)]
+pub struct Preferences {
+    pub theme: Option<String>,
+    pub language: Option<String>,
+    pub editor_command: Option<String>,
+    pub tasks_view: Option<String>,
+    pub spending_chart: Option<String>,
+    pub sidebar_collapsed: Option<bool>,
+    pub hidden_columns: Option<Vec<String>>,
+}
+
+pub fn save_preferences(state: S, p: Preferences) -> R<()> {
+    let Preferences { theme, language, editor_command, tasks_view, spending_chart, sidebar_collapsed, hidden_columns } = p;
     {
         let mut s = state.settings.write();
         if let Some(v) = hidden_columns {
@@ -409,17 +367,16 @@ pub fn save_preferences(app: AppHandle, state: S, theme: Option<String>, languag
             s.editor_command = e;
         }
     }
-    if language.is_some() && crate::tray::active(&app) {
+    if language.is_some() && crate::tray::active() {
         // The tray menu is built once, so it is built again with the new texts.
-        crate::tray::apply(&app, false)?;
-        crate::tray::apply(&app, true)?;
+        crate::tray::apply(state, false)?;
+        crate::tray::apply(state, true)?;
     }
     state.save_settings().map_err(err)
 }
 
 /// The "if - then" rules of the workspace (`Rules.md`): every known rule with whether it is on,
 /// and the entries of the file that name no known rule.
-#[tauri::command(async)]
 pub fn rules_get(state: S) -> R<Value> {
     let ws = state.ws().map_err(err)?;
     let (rules, unknown) = crate::rules::read(&ws);
@@ -427,39 +384,25 @@ pub fn rules_get(state: S) -> R<Value> {
 }
 
 /// Switches a rule on or off, and runs the rules at once so a rule switched on acts now.
-#[tauri::command]
-pub async fn rules_set(state: S<'_>, when: String, then: String, on: bool) -> R<Value> {
+pub fn rules_set(state: S, when: String, then: String, on: bool) -> R<Value> {
     let ws = state.ws().map_err(err)?;
     crate::rules::set(&ws, &when, &then, on).map_err(err)?;
-    let st = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || st.run_rules()).await.map_err(err)?;
+    state.run_rules();
     let (rules, unknown) = crate::rules::read(&ws);
     Ok(json!({"rules": rules, "unknown": unknown, "file": crate::rules::FILE}))
 }
 
 /// Chooses the hotkey of the quick entry window; an empty one switches it off. A hotkey that
 /// cannot be used is refused and the one before stays.
-#[tauri::command]
-pub fn set_quick_entry(app: AppHandle, state: S, shortcut: String) -> R<crate::settings::Settings> {
+pub fn set_quick_entry(state: S, shortcut: String) -> R<crate::settings::Settings> {
     let before = state.settings.read().quick_entry_shortcut.clone();
-    if let Err(e) = crate::quick::apply(&app, &shortcut) {
-        let _ = crate::quick::apply(&app, &before);
+    if let Err(e) = crate::quick::apply(state, &shortcut) {
+        let _ = crate::quick::apply(state, &before);
         return Err(err(e));
     }
     state.settings.write().quick_entry_shortcut = shortcut.trim().to_string();
     state.save_settings().map_err(err)?;
     Ok(state.settings.read().clone())
-}
-
-#[tauri::command]
-pub fn quick_entry_hide(app: AppHandle) -> R<()> {
-    crate::quick::hide(&app).map_err(err)
-}
-
-/// The quick entry window made a task: the main window reads the workspace again.
-#[tauri::command]
-pub fn quick_entry_added(state: S, path: String) {
-    state.emit(EV_CHANGED, json!({"paths": [path], "source": "ui"}));
 }
 
 /// What the program does while its window is closed or in the background. Only the fields
@@ -475,8 +418,7 @@ pub struct Background {
 }
 
 /// Saves the tray and notice choices and applies them at once. Returns the new settings.
-#[tauri::command]
-pub fn set_background(app: AppHandle, state: S, options: Background) -> R<crate::settings::Settings> {
+pub fn set_background(state: S, options: Background) -> R<crate::settings::Settings> {
     if let Some(days) = options.notify_payment_days {
         let max = crate::settings::MAX_PAYMENT_NOTICE_DAYS;
         if days > max {
@@ -485,7 +427,7 @@ pub fn set_background(app: AppHandle, state: S, options: Background) -> R<crate:
     }
     // First the tray icon: when the system has none, the setting stays off.
     if let Some(on) = options.close_to_tray {
-        crate::tray::apply(&app, on)?;
+        crate::tray::apply(state, on)?;
     }
     {
         let mut s = state.settings.write();
@@ -501,7 +443,6 @@ pub fn set_background(app: AppHandle, state: S, options: Background) -> R<crate:
 }
 
 /// Turns the notices of one project of the open workspace off or on. Other workspaces keep their own.
-#[tauri::command]
 pub fn set_project_muted(state: S, project: String, muted: bool) -> R<crate::settings::Settings> {
     {
         let mut s = state.settings.write();
@@ -519,36 +460,12 @@ pub fn set_project_muted(state: S, project: String, muted: bool) -> R<crate::set
     Ok(state.settings.read().clone())
 }
 
-/// Notices on screen now, oldest first. Read by the notice window.
-#[tauri::command]
-pub fn notices(state: S) -> Vec<crate::notice::Notice> {
-    state.notices.list()
-}
-
-/// Removes a notice: it was closed, or its time on screen ran out.
-#[tauri::command]
-pub fn notice_dismiss(app: AppHandle, state: S, id: u64) {
-    state.notices.dismiss(&app, id);
-}
-
-/// A notice was clicked: bring the main window to the front and open the section it is about.
-#[tauri::command]
-pub fn notice_open(app: AppHandle, state: S, id: u64) {
-    let Some(notice) = state.notices.dismiss(&app, id) else { return };
-    crate::tray::show_main(&app);
-    if let Some(view) = notice.view {
-        let _ = app.emit_to("main", crate::notice::EV_OPEN, view);
-    }
-}
-
-#[tauri::command(async)]
 pub fn open_in_editor(state: S, path: String) -> R<()> {
     let editor = state.settings.read().editor_command.clone();
     let (program, args) = editor_invocation(&editor, &path, cfg!(windows));
     spawn_detached(&program, &args, None).map_err(|e| format!("{e}. Check the editor command in Settings."))
 }
 
-#[tauri::command(async)]
 pub fn open_terminal(path: String) -> R<()> {
     let os = std::env::consts::OS;
     let preferred = std::env::var("TERMINAL").ok();
@@ -618,7 +535,6 @@ fn spawn_detached(cmd: &str, args: &[String], cwd: Option<&str>) -> R<()> {
     Ok(())
 }
 
-#[tauri::command(async)]
 pub fn import_obsidian(state: S, source: String, share_repos: bool) -> R<importer::ImportResult> {
     let ws = state.ws().map_err(err)?;
     let res = importer::import_obsidian(&ws, Path::new(&source)).map_err(err)?;
@@ -632,7 +548,7 @@ pub fn import_obsidian(state: S, source: String, share_repos: bool) -> R<importe
         }
     }
     state.save_settings().map_err(err)?;
-    state.emit(EV_CHANGED, json!({"paths": [], "source": "import"}));
+    state.emit(UiEvent::Changed("import"));
     Ok(res)
 }
 
@@ -641,7 +557,6 @@ const ANONYMOUS_SECTIONS: &[&str] = &["subscriptions", "income", "expenses"];
 
 /// Anonymous mode: switch it on/off, mark a project as hidden, or choose whether a money page
 /// (`section`) is hidden in the open workspace. Returns the new settings.
-#[tauri::command]
 pub fn set_anonymous(state: S, enabled: Option<bool>, project: Option<String>, section: Option<String>, hidden: Option<bool>) -> R<crate::settings::Settings> {
     if let Some(s) = &section {
         if !ANONYMOUS_SECTIONS.contains(&s.as_str()) {
@@ -722,34 +637,27 @@ fn update_err(e: anyhow::Error) -> String {
 }
 
 /// Asks GitHub for the latest release. Runs only when the owner presses the button.
-#[tauri::command]
-pub async fn check_update() -> R<crate::update::Release> {
-    tauri::async_runtime::spawn_blocking(crate::update::check).await.map_err(err)?.map_err(update_err)
+pub fn check_update() -> R<crate::update::Release> {
+    crate::update::check().map_err(update_err)
 }
 
 /// Downloads the release found by the last check into the `download` folder next to the
-/// program and reports progress as `update://progress` events.
-#[tauri::command]
-pub async fn download_update(app: tauri::AppHandle) -> R<()> {
-    use tauri::Emitter;
-    tauri::async_runtime::spawn_blocking(move || {
-        let mut last = std::time::Instant::now();
-        crate::update::download_found(|done, total| {
-            if done == total || last.elapsed().as_millis() >= 100 {
-                last = std::time::Instant::now();
-                let _ = app.emit("update://progress", json!({"done": done, "total": total}));
-            }
-        })
+/// program. `progress` gets the bytes done and the size of the file.
+pub fn download_update(mut progress: impl FnMut(u64, u64)) -> R<()> {
+    let mut last = std::time::Instant::now();
+    crate::update::download_found(|done, total| {
+        if done == total || last.elapsed().as_millis() >= 100 {
+            last = std::time::Instant::now();
+            progress(done, total);
+        }
     })
-    .await
-    .map_err(err)?
     .map_err(update_err)
 }
 
-/// Replaces the program file with the downloaded version and restarts the app.
-#[tauri::command]
-pub fn install_update(app: tauri::AppHandle) -> R<()> {
+/// Replaces the program file with the downloaded version and closes the program; it starts again
+/// as the new version.
+pub fn install_update(state: S) -> R<()> {
     crate::update::install().map_err(update_err)?;
-    app.exit(0);
+    state.desk.quit();
     Ok(())
 }
