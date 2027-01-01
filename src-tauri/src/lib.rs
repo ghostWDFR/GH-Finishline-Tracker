@@ -41,6 +41,14 @@ const REMINDERS_EVERY: Duration = Duration::from_secs(60 * 60);
 const RULES_EVERY: Duration = Duration::from_secs(5 * 60);
 
 pub fn run_app() {
+    #[cfg(target_os = "macos")]
+    if settings::is_translocated() {
+        rfd::MessageDialog::new()
+            .set_title("GH Finishline Tracker")
+            .set_description("macOS started the program from a temporary folder, where it cannot keep its settings. Move \"GH Finishline Tracker\" to another folder in Finder, such as Applications or your home folder, and open it there.")
+            .show();
+        return;
+    }
     // Before the state loads settings: pick up settings from the v0.1.0 data folder.
     settings::migrate_legacy();
     settings::remove_webview_dir();

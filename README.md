@@ -31,7 +31,7 @@ Starting projects is easy. Finishing them is not. GH Finishline Tracker gives ev
 value, progress, remaining effort and complexity. Projects are ranked by priority and then by
 that score, so the answer to "what should I work on today?" is on the first screen.
 
-- **Native desktop app for Windows and Linux**, written in Rust. No browser inside: it starts at once and stays smooth with thousands of tasks.
+- **Native desktop app for Windows, Linux and macOS**, written in Rust. No browser inside: it starts at once and stays smooth with thousands of tasks.
 - **No account, no cloud, no telemetry.** It works fully offline.
 - **Portable.** One program file and a settings folder next to it. Nothing is installed.
 
@@ -140,17 +140,18 @@ window changes at once. Your files and everything agents read stay as they are.
 
 ## Install
 
-Windows 10 or 11, or Linux x64 (experimental), is required.
+Windows 10 or 11, Linux x64 (experimental) or macOS 11 and newer (experimental) is required.
 
 1. Download the portable build from [Releases](https://github.com/ghostWDFR/GH-Finishline-Tracker/releases) and unpack it anywhere.
-2. Run the program: `GH Finishline Tracker` on Windows, `gh-finishline-tracker` on Linux. There is no installer.
+2. Run the program: `GH Finishline Tracker` on Windows, `gh-finishline-tracker` on Linux, `GH Finishline Tracker.app` on macOS. There is no installer.
 3. On first start, create a workspace (a folder for your data) or open an existing one.
 
 Keep the program and the `gh-finishline-data` folder together. It needs a graphics
-driver with OpenGL and nothing else; for Linux see `README.txt` in the archive. Git is optional: it is used for repository history and workspace sync.
+driver with OpenGL and nothing else; for Linux and macOS see `README.txt` in the archive. Git is optional: it is used for repository history and workspace sync.
 
 > [!NOTE]
-> The Windows build is not code-signed, so Windows SmartScreen may show a warning on first start.
+> The Windows build is not code-signed, so Windows SmartScreen may show a warning on first start. The macOS build is not signed with a
+> developer certificate: move the program to a folder of your own, then allow it in System Settings, Privacy & Security.
 > Choose **More info**, then **Run anyway**.
 
 ## Connect an AI agent

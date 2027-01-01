@@ -4,7 +4,7 @@
 //! is a `gh-finishline-data` folder with `settings.json`; moving the exe moves its settings with
 //! it. Only machine-local preferences live here; all user content lives in the workspace folder.
 //!
-//! Versions before 2.0 drew the interface in a webview and kept its throw-away data in a hidden
+//! Versions before 1.1 drew the interface in a webview and kept its throw-away data in a hidden
 //! `.webview` folder inside `gh-finishline-data`; a folder they left behind is removed at start.
 
 use anyhow::Result;
@@ -118,15 +118,34 @@ impl Default for Settings {
 pub const DATA_DIR_NAME: &str = "gh-finishline-data";
 /// Folder name used by v0.1.0; migrated on first start.
 const LEGACY_DATA_DIR_NAME: &str = "finishline-data";
-/// Hidden webview folder of versions before 2.0, inside the data folder.
+/// Hidden webview folder of versions before 1.1, inside the data folder.
 const WEBVIEW_DIR_NAME: &str = ".webview";
 
+/// The program as the owner sees it: the file, and on macOS the `.app` folder it lies in.
+pub fn program() -> std::io::Result<PathBuf> {
+    let exe = std::env::current_exe()?;
+    Ok(if cfg!(target_os = "macos") { app_of(&exe).unwrap_or(exe) } else { exe })
+}
+
+/// `X.app` of `X.app/Contents/MacOS/program`.
+fn app_of(exe: &Path) -> Option<PathBuf> {
+    let inside = exe.parent().filter(|p| p.ends_with("Contents/MacOS"))?;
+    inside.parent()?.parent().filter(|p| p.extension().is_some_and(|e| e == "app")).map(Path::to_path_buf)
+}
+
+/// macOS starts a downloaded program that was never moved from a temporary read-only folder.
+/// Settings cannot be kept there.
+#[cfg(target_os = "macos")]
+pub fn is_translocated() -> bool {
+    std::env::current_exe().is_ok_and(|p| p.to_string_lossy().contains("/AppTranslocation/"))
+}
+
 fn exe_dir() -> PathBuf {
-    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("."));
+    let exe = program().unwrap_or_else(|_| PathBuf::from("."));
     exe.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// Folder next to the executable that holds the settings.
+/// Folder next to the program that holds the settings.
 pub fn data_dir() -> PathBuf {
     if let Ok(custom) = std::env::var("FINISHLINE_DATA_DIR") {
         return PathBuf::from(custom);
@@ -134,7 +153,7 @@ pub fn data_dir() -> PathBuf {
     exe_dir().join(DATA_DIR_NAME)
 }
 
-/// Removes the webview folder a version before 2.0 may have left.
+/// Removes the webview folder a version before 1.1 may have left.
 pub fn remove_webview_dir() {
     let _ = std::fs::remove_dir_all(data_dir().join(WEBVIEW_DIR_NAME));
 }
@@ -197,6 +216,12 @@ pub fn save(settings: &Settings) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn on_macos_the_program_is_the_app_folder() {
+        assert_eq!(app_of(Path::new("/Applications/GH.app/Contents/MacOS/gh")), Some(PathBuf::from("/Applications/GH.app")));
+        assert_eq!(app_of(Path::new("/home/me/tools/gh")), None);
+    }
 
     #[test]
     fn migrates_legacy_folder() {

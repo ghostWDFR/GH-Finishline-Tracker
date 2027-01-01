@@ -26,6 +26,8 @@ mod store;
 mod task_panel;
 mod theme;
 mod tilt;
+#[cfg(target_os = "linux")]
+mod wayland_icon;
 mod tr;
 mod update;
 mod views;
@@ -107,6 +109,10 @@ fn session(state: &Arc<AppState>, want: Wanted, quit: Rc<Cell<bool>>) -> eframe:
         options,
         Box::new(move |cc| {
             fonts(&cc.egui_ctx);
+            #[cfg(target_os = "linux")]
+            if let Some(Err(e)) = cc.winit_window().map(|w| wayland_icon::set(w)) {
+                eprintln!("the desktop takes no window icon from the program: {e}");
+            }
             st.desk.session(Some(cc.egui_ctx.clone()), want.main);
             Ok(Box::new(App::new(st, cc.egui_ctx.clone(), want, quit)))
         }),
@@ -283,11 +289,11 @@ impl eframe::App for App {
     }
 }
 
-/// A key with Ctrl, in any keyboard layout: on a Cyrillic layout Ctrl+K types another letter, but
+/// A key with Ctrl (on macOS also with Command), in any keyboard layout: on a Cyrillic layout Ctrl+K types another letter, but
 /// it is the same key of the keyboard.
 pub fn ctrl(ctx: &egui::Context, want: Key) -> bool {
     ctx.input_mut(|i| {
-        let hit = |e: &Event| matches!(e, Event::Key { key, physical_key, pressed: true, modifiers, .. } if modifiers.command && !modifiers.alt && !modifiers.shift && (*key == want || *physical_key == Some(want)));
+        let hit = |e: &Event| matches!(e, Event::Key { key, physical_key, pressed: true, modifiers, .. } if (modifiers.command || modifiers.ctrl) && !modifiers.alt && !modifiers.shift && (*key == want || *physical_key == Some(want)));
         let found = i.events.iter().any(hit);
         if found {
             i.events.retain(|e| !hit(e));

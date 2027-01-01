@@ -9,7 +9,7 @@ The full license texts are in [rust-crates.txt](rust-crates.txt) and
 The list covers the Windows and the Linux build together, so some components are used by
 only one of them. It is generated from the lock file; do not edit it by hand.
 
-## Rust crates (323)
+## Rust crates (353)
 
 | Component | Version | License |
 |---|---|---|
@@ -29,8 +29,11 @@ only one of them. It is generated from the lock file; do not edit it by hand.
 | [base64](https://github.com/marshallpierce/rust-base64) | 0.22.1 | MIT OR Apache-2.0 |
 | [bit-set](https://github.com/contain-rs/bit-set) | 0.10.0 | Apache-2.0 OR MIT |
 | [bit-vec](https://github.com/contain-rs/bit-vec) | 0.9.1 | Apache-2.0 OR MIT |
+| [bitflags](https://github.com/bitflags/bitflags) | 1.3.2 | MIT/Apache-2.0 |
 | [bitflags](https://github.com/bitflags/bitflags) | 2.13.2 | MIT OR Apache-2.0 |
 | [block-buffer](https://github.com/RustCrypto/utils) | 0.10.4 | MIT OR Apache-2.0 |
+| [block2](https://github.com/madsmtm/objc2) | 0.5.1 | MIT |
+| [block2](https://github.com/madsmtm/objc2) | 0.6.2 | MIT |
 | [bstr](https://github.com/BurntSushi/bstr) | 1.14.0 | MIT OR Apache-2.0 |
 | [bumpalo](https://github.com/fitzgen/bumpalo) | 3.20.4 | MIT OR Apache-2.0 |
 | [bytemuck](https://github.com/Lokathor/bytemuck) | 1.25.2 | Zlib OR Apache-2.0 OR MIT |
@@ -41,10 +44,15 @@ only one of them. It is generated from the lock file; do not edit it by hand.
 | [calloop-wayland-source](https://github.com/smithay/calloop-wayland-source) | 0.3.0 | MIT |
 | [calloop-wayland-source](https://github.com/smithay/calloop-wayland-source) | 0.4.2 | MIT |
 | [cfg-if](https://github.com/rust-lang/cfg-if) | 1.0.5 | MIT OR Apache-2.0 |
+| [cgl](https://github.com/servo/cgl-rs) | 0.3.2 | MIT / Apache-2.0 |
 | [chrono](https://github.com/chronotope/chrono) | 0.4.45 | MIT OR Apache-2.0 |
 | [clipboard-win](https://github.com/DoumanAsh/clipboard-win) | 5.5.1 | BSL-1.0 |
 | [codespan-reporting](https://github.com/brendanzab/codespan) | 0.13.1 | Apache-2.0 |
 | [color](https://github.com/linebender/color) | 0.3.3 | Apache-2.0 OR MIT |
+| [core-foundation](https://github.com/servo/core-foundation-rs) | 0.9.4 | MIT OR Apache-2.0 |
+| [core-foundation-sys](https://github.com/servo/core-foundation-rs) | 0.8.7 | MIT OR Apache-2.0 |
+| [core-graphics](https://github.com/servo/core-foundation-rs) | 0.23.2 | MIT OR Apache-2.0 |
+| [core-graphics-types](https://github.com/servo/core-foundation-rs) | 0.1.3 | MIT OR Apache-2.0 |
 | [cpufeatures](https://github.com/RustCrypto/utils) | 0.2.17 | MIT OR Apache-2.0 |
 | [crc32fast](https://github.com/srijs/rust-crc32fast) | 1.5.6 | MIT OR Apache-2.0 |
 | [crossbeam-channel](https://github.com/crossbeam-rs/crossbeam) | 0.5.17 | MIT OR Apache-2.0 |
@@ -55,6 +63,8 @@ only one of them. It is generated from the lock file; do not edit it by hand.
 | [crypto-common](https://github.com/RustCrypto/traits) | 0.1.7 | MIT OR Apache-2.0 |
 | [cursor-icon](https://github.com/rust-windowing/cursor-icon) | 1.2.0 | MIT OR Apache-2.0 OR Zlib |
 | [digest](https://github.com/RustCrypto/traits) | 0.10.7 | MIT OR Apache-2.0 |
+| [dispatch](http://github.com/SSheldon/rust-dispatch) | 0.2.0 | MIT |
+| [dispatch2](https://github.com/madsmtm/objc2) | 0.3.1 | Zlib OR Apache-2.0 OR MIT |
 | [dlib](https://github.com/elinorbgr/dlib) | 0.5.3 | MIT |
 | [downcast-rs](https://github.com/marcianx/downcast-rs) | 1.2.1 | MIT/Apache-2.0 |
 | [dpi](https://github.com/rust-windowing/winit) | 0.1.2 | Apache-2.0 AND MIT |
@@ -88,6 +98,8 @@ only one of them. It is generated from the lock file; do not edit it by hand.
 | [foldhash](https://github.com/orlp/foldhash) | 0.2.0 | Zlib |
 | [font-types](https://github.com/googlefonts/fontations) | 0.12.7 | MIT OR Apache-2.0 |
 | [fontique](https://github.com/linebender/parley) | 0.13.0 | Apache-2.0 OR MIT |
+| [foreign-types](https://github.com/sfackler/foreign-types) | 0.5.0 | MIT/Apache-2.0 |
+| [foreign-types-shared](https://github.com/sfackler/foreign-types) | 0.3.1 | MIT/Apache-2.0 |
 | [form_urlencoded](https://github.com/servo/rust-url) | 1.2.3 | MIT OR Apache-2.0 |
 | [futures-core](https://github.com/rust-lang/futures-rs) | 0.3.34 | MIT OR Apache-2.0 |
 | [futures-io](https://github.com/rust-lang/futures-rs) | 0.3.34 | MIT OR Apache-2.0 |
@@ -167,6 +179,24 @@ only one of them. It is generated from the lock file; do not edit it by hand.
 | [notify-rust](https://github.com/hoodie/notify-rust) | 4.19.1 | MIT OR Apache-2.0 |
 | [notify-types](https://github.com/notify-rs/notify) | 2.3.1 | MIT OR Apache-2.0 |
 | [num-traits](https://github.com/rust-num/num-traits) | 0.2.19 | MIT OR Apache-2.0 |
+| [objc-sys](https://github.com/madsmtm/objc2) | 0.3.5 | MIT |
+| [objc2](https://github.com/madsmtm/objc2) | 0.5.3 | MIT |
+| [objc2](https://github.com/madsmtm/objc2) | 0.6.5 | MIT |
+| [objc2-app-kit](https://github.com/madsmtm/objc2) | 0.2.2 | MIT |
+| [objc2-app-kit](https://github.com/madsmtm/objc2) | 0.3.2 | Zlib OR Apache-2.0 OR MIT |
+| [objc2-core-data](https://github.com/madsmtm/objc2) | 0.2.2 | MIT |
+| [objc2-core-foundation](https://github.com/madsmtm/objc2) | 0.3.2 | Zlib OR Apache-2.0 OR MIT |
+| [objc2-core-graphics](https://github.com/madsmtm/objc2) | 0.3.2 | Zlib OR Apache-2.0 OR MIT |
+| [objc2-core-image](https://github.com/madsmtm/objc2) | 0.2.2 | MIT |
+| [objc2-core-services](https://github.com/madsmtm/objc2) | 0.3.2 | Zlib OR Apache-2.0 OR MIT |
+| [objc2-core-text](https://github.com/madsmtm/objc2) | 0.3.2 | Zlib OR Apache-2.0 OR MIT |
+| [objc2-encode](https://github.com/madsmtm/objc2) | 4.1.0 | MIT |
+| [objc2-foundation](https://github.com/madsmtm/objc2) | 0.2.2 | MIT |
+| [objc2-foundation](https://github.com/madsmtm/objc2) | 0.3.2 | MIT |
+| [objc2-io-surface](https://github.com/madsmtm/objc2) | 0.3.2 | Zlib OR Apache-2.0 OR MIT |
+| [objc2-metal](https://github.com/madsmtm/objc2) | 0.2.2 | MIT |
+| [objc2-quartz-core](https://github.com/madsmtm/objc2) | 0.2.2 | MIT |
+| [objc2-uniform-type-identifiers](https://github.com/madsmtm/objc2) | 0.3.2 | Zlib OR Apache-2.0 OR MIT |
 | [once_cell](https://github.com/matklad/once_cell) | 1.21.4 | MIT OR Apache-2.0 |
 | [ordered-stream](https://github.com/danieldg/ordered-stream) | 0.2.0 | MIT OR Apache-2.0 |
 | [os_pipe](https://github.com/oconnor663/os_pipe.rs) | 1.2.4 | MIT |

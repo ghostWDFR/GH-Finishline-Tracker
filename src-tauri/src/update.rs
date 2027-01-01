@@ -28,6 +28,8 @@ const ASSET_PREFIX: &str = "GH-Finishline-Tracker-v";
 const WINDOWS_BINARY: &str = "GH Finishline Tracker.exe";
 /// Name of the program inside the Linux archive.
 const LINUX_BINARY: &str = "gh-finishline-tracker";
+/// The program inside the macOS archive: a folder that macOS shows as one file.
+const MAC_APP: &str = "GH Finishline Tracker.app";
 
 const OFFLINE: &str = "No internet connection, or GitHub cannot be reached. Check the connection and try again.";
 
@@ -76,6 +78,8 @@ fn platform_suffix() -> Option<&'static str> {
         Some("windows-x64.zip")
     } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         Some("linux-x64.tar.gz")
+    } else if cfg!(target_os = "macos") {
+        Some("macos-universal.tar.gz")
     } else {
         None
     }
@@ -242,6 +246,29 @@ pub fn extract(archive: &Path, dir: &Path) -> Result<PathBuf> {
             }
         }
         Err(missing())
+    } else if name.ends_with("macos-universal.tar.gz") {
+        let app = dir.join(MAC_APP);
+        remove(&app);
+        let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(file));
+        for entry in tar.entries().context("The downloaded archive cannot be read")? {
+            let mut entry = entry.context("The downloaded archive cannot be read")?;
+            let path = entry.path()?.to_path_buf();
+            // Only plain files inside the app, each at its own place there.
+            let inside: PathBuf = path.components().skip_while(|c| c.as_os_str() != MAC_APP).collect();
+            let plain = inside.components().all(|c| matches!(c, std::path::Component::Normal(_)));
+            if inside.as_os_str().is_empty() || !plain || !entry.header().entry_type().is_file() {
+                continue;
+            }
+            let target = dir.join(&inside);
+            std::fs::create_dir_all(target.parent().unwrap_or(dir))?;
+            entry.unpack(&target).with_context(|| format!("Cannot write to {}", dir.display()))?;
+        }
+        if app.join("Contents/MacOS").join(LINUX_BINARY).is_file() {
+            Ok(app)
+        } else {
+            remove(&app);
+            Err(missing())
+        }
     } else if name.ends_with(".tar.gz") {
         let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(file));
         for entry in tar.entries().context("The downloaded archive cannot be read")? {
@@ -259,6 +286,11 @@ pub fn extract(archive: &Path, dir: &Path) -> Result<PathBuf> {
     }
 }
 
+/// Removes a program: a file, or on macOS a folder.
+fn remove(path: &Path) -> bool {
+    if path.is_dir() { std::fs::remove_dir_all(path) } else { std::fs::remove_file(path) }.is_ok()
+}
+
 fn old_path(program: &Path) -> PathBuf {
     let mut name = program.as_os_str().to_os_string();
     name.push(".old");
@@ -269,7 +301,7 @@ fn old_path(program: &Path) -> PathBuf {
 /// (it may still be running) and comes back if the new one cannot be moved in.
 pub fn swap(program: &Path, new: &Path) -> Result<()> {
     let old = old_path(program);
-    let _ = std::fs::remove_file(&old);
+    remove(&old);
     std::fs::rename(program, &old)
         .with_context(|| format!("Cannot replace {}. Check that the folder is not read-only", program.display()))?;
     if let Err(e) = std::fs::rename(new, program) {
@@ -277,7 +309,7 @@ pub fn swap(program: &Path, new: &Path) -> Result<()> {
         return Err(anyhow!(e).context(format!("Cannot move the new version to {}", program.display())));
     }
     #[cfg(unix)]
-    {
+    if program.is_file() {
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(program, std::fs::Permissions::from_mode(0o755));
     }
@@ -290,8 +322,8 @@ fn clean_download_dir(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
-        if name.starts_with(ASSET_PREFIX) || name == WINDOWS_BINARY || name == LINUX_BINARY {
-            let _ = std::fs::remove_file(entry.path());
+        if name.starts_with(ASSET_PREFIX) || name == WINDOWS_BINARY || name == LINUX_BINARY || name == MAC_APP {
+            remove(&entry.path());
         }
     }
     let _ = std::fs::remove_dir(dir);
@@ -300,7 +332,7 @@ fn clean_download_dir(dir: &Path) {
 // ---------------------------------------------------------------- steps used by the app
 
 fn download_dir() -> Result<PathBuf> {
-    let exe = std::env::current_exe().context("Cannot find the program file")?;
+    let exe = crate::settings::program().context("Cannot find the program file")?;
     Ok(exe.parent().map(Path::to_path_buf).unwrap_or_default().join(DOWNLOAD_DIR_NAME))
 }
 
@@ -327,9 +359,9 @@ pub fn install() -> Result<()> {
     if cfg!(debug_assertions) {
         bail!("A development build does not replace itself. Install the update from a release build.");
     }
-    let new = READY.lock().clone().filter(|p| p.is_file()).ok_or_else(|| anyhow!("Download the update first."))?;
+    let new = READY.lock().clone().filter(|p| p.exists()).ok_or_else(|| anyhow!("Download the update first."))?;
     // Taken before the swap: on Linux the path of a running program follows the renamed file.
-    let program = std::env::current_exe().context("Cannot find the program file")?;
+    let program = crate::settings::program().context("Cannot find the program file")?;
     swap(&program, &new)?;
     *READY.lock() = None;
     *RELAUNCH.lock() = Some(program);
@@ -339,19 +371,23 @@ pub fn install() -> Result<()> {
 /// Starts the new version after an installed update. Called once the app has finished closing.
 pub fn relaunch_if_updated() {
     if let Some(program) = RELAUNCH.lock().take() {
-        let _ = std::process::Command::new(program).spawn();
+        let _ = if program.is_dir() {
+            std::process::Command::new("open").arg("-n").arg(program).spawn()
+        } else {
+            std::process::Command::new(program).spawn()
+        };
     }
 }
 
 /// Called on start: removes the previous version left by an update and the downloaded files.
 pub fn cleanup() {
-    let Ok(exe) = std::env::current_exe() else { return };
+    let Ok(exe) = crate::settings::program() else { return };
     let old = old_path(&exe);
     if old.exists() {
         // The previous version may still be closing; give it a few seconds.
         std::thread::spawn(move || {
             for _ in 0..20 {
-                if std::fs::remove_file(&old).is_ok() || !old.exists() {
+                if remove(&old) || !old.exists() {
                     return;
                 }
                 std::thread::sleep(Duration::from_millis(250));
@@ -477,6 +513,43 @@ mod tests {
         let program = extract(&archive, tmp.path()).unwrap();
         assert_eq!(program, tmp.path().join(LINUX_BINARY));
         assert_eq!(std::fs::read(&program).unwrap(), b"new program");
+    }
+
+    #[test]
+    fn unpacks_and_swaps_the_app_folder_of_macos() {
+        let tmp = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let archive = tmp.path().join("GH-Finishline-Tracker-v1.2.0-macos-universal.tar.gz");
+        let gz = flate2::write::GzEncoder::new(std::fs::File::create(&archive).unwrap(), flate2::Compression::fast());
+        let mut tar = tar::Builder::new(gz);
+        let inside = ["Info.plist", "MacOS/gh-finishline-tracker", "Resources/icon.icns"].map(|f| format!("GH Finishline Tracker/{MAC_APP}/Contents/{f}"));
+        for name in inside.iter().map(String::as_str).chain(["GH Finishline Tracker/README.txt"]) {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(3);
+            header.set_mode(if name.contains("MacOS") { 0o755 } else { 0o644 });
+            header.set_cksum();
+            tar.append_data(&mut header, name, &b"new"[..]).unwrap();
+        }
+        tar.into_inner().unwrap().finish().unwrap();
+
+        let download = tmp.path().join(DOWNLOAD_DIR_NAME);
+        std::fs::create_dir_all(&download).unwrap();
+        let app = extract(&archive, &download).unwrap();
+        assert_eq!(app, download.join(MAC_APP));
+        assert!(!download.join("README.txt").exists());
+
+        let program = tmp.path().join(MAC_APP);
+        std::fs::create_dir_all(program.join("Contents")).unwrap();
+        std::fs::write(program.join("Contents/Info.plist"), "old").unwrap();
+        swap(&program, &app).unwrap();
+        let binary = program.join("Contents/MacOS/gh-finishline-tracker");
+        assert_eq!(std::fs::read(&binary).unwrap(), b"new");
+        assert_eq!(std::fs::read(old_path(&program).join("Contents/Info.plist")).unwrap(), b"old");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&binary).unwrap().permissions().mode() & 0o111, 0o111);
+        }
+        assert!(remove(&old_path(&program)) && !old_path(&program).exists());
     }
 
     #[test]

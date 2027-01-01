@@ -57,6 +57,17 @@ flate2 = "1"
 ksni = { version = "0.3", features = ["blocking"] }
 # No pictures in a notice: this part of the crate asks the bus from inside its own call and ends in a panic.
 notify-rust = { version = "4", default-features = false, features = ["z"] }
+# The icon of the window on Wayland (`ui/wayland_icon.rs`); all of these come with eframe anyway.
+winit = { version = "0.30", default-features = false }
+wayland-client = "0.31"
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+rustix = { version = "1", features = ["fs"] }
+
+# macOS: hotkeys must be registered on the main thread.
+[target.'cfg(target_os = "macos")'.dependencies]
+dispatch2 = "0.3"
+objc2 = "0.6"
 
 [target.'cfg(windows)'.dependencies]
 tray-icon = "0.21"

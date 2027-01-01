@@ -18,6 +18,9 @@ No installer, no account, works offline.
 - Draws its window with OpenGL, which every desktop with a graphics driver has.
   No browser component is needed. Git is optional: it is used for repository
   history and workspace sync.
+- To have the program in the applications menu, run ./add-to-menu.sh once
+  (./add-to-menu.sh --remove takes it out). On GNOME this also gives the window
+  its icon.
 - "Keep running in the tray" (Settings) needs a desktop that shows tray icons.
   GNOME needs the extension "AppIndicator and KStatusNotifierItem Support".
 - Runs on 64-bit x86 distributions with glibc 2.35 or newer: Ubuntu 22.04 and

@@ -61,7 +61,18 @@ fn on_thread(f: impl FnOnce() -> Result<()> + Send + 'static) -> Result<()> {
     crate::win_loop::run(f)
 }
 
-#[cfg(not(windows))]
+/// macOS takes hotkeys only from the main thread, the one that draws the windows.
+#[cfg(target_os = "macos")]
+fn on_thread(f: impl FnOnce() -> Result<()> + Send + 'static) -> Result<()> {
+    if objc2::MainThreadMarker::new().is_some() {
+        return f();
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    dispatch2::DispatchQueue::main().exec_async(move || drop(tx.send(f())));
+    rx.recv().unwrap_or_else(|_| Err(anyhow!("the hotkeys have stopped working; restart the program")))
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn on_thread(f: impl FnOnce() -> Result<()> + Send + 'static) -> Result<()> {
     use std::sync::mpsc::{channel, Sender};
     use std::sync::OnceLock;

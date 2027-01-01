@@ -14,7 +14,7 @@ use super::reports::ReportList;
 use super::repositories::{self, Cards, Repo};
 use super::tasks::Tasks;
 use crate::commands;
-use egui::{pos2, vec2, Align, Align2, Color32, CursorIcon, Id, Key, Layout, Margin, Mesh, Modifiers, Rect, Response, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2};
+use egui::{pos2, vec2, Align, Align2, Color32, CursorIcon, Id, Key, Layout, Margin, Mesh, Rect, Response, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2};
 use parking_lot::Mutex;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
@@ -726,7 +726,7 @@ impl BodyEditor {
                         let tall = (ui.ctx().content_rect().height() - 300.0).max(560.0);
                         let f = field(&mut d.text, "").mono().size(12.5).rows((tall / 20.0) as usize).max_height(tall).id(Id::unique(("body", &r.id))).show(ui);
                         focus_once(ui, &f);
-                        key = f.has_focus() && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::S));
+                        key = f.has_focus() && super::super::ctrl(ui.ctx(), Key::S);
                     }
                     None if r.body.trim().is_empty() => drop(ui.add(t(tr("No notes yet.")).muted())),
                     None => markdown::show(ui, &r.body),
